@@ -1,0 +1,20 @@
+open chrome
+open youtube
+search python tutorials
+
+new tab
+new window
+switch window
+close window
+
+type hello world
+press enter
+delete
+delete everything
+select all
+
+copy everything
+paste
+what did you copy
+
+take screenshot
