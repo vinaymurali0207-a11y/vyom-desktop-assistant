@@ -1,6 +1,6 @@
 import asyncio
 import edge_tts
-from playsound import playsound
+import pygame
 
 import uuid
 import os
@@ -38,16 +38,28 @@ async def speak_async(text):
         )
 
         # =================================
-        # SMALL BUFFER
+        # BUFFER
         # =================================
 
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0.1)
 
         # =================================
         # PLAY AUDIO
         # =================================
 
-        playsound(output_file)
+        pygame.mixer.init()
+
+        pygame.mixer.music.load(
+            output_file
+        )
+
+        pygame.mixer.music.play()
+
+        while pygame.mixer.music.get_busy():
+
+            await asyncio.sleep(0.1)
+
+        pygame.mixer.quit()
 
         # =================================
         # TIMER END
@@ -62,21 +74,23 @@ async def speak_async(text):
 
     except Exception as e:
 
-        print("\nTTS Error:\n")
+        print(
+            "\nTTS Error:\n"
+        )
 
         print(e)
 
     finally:
 
-        # =================================
-        # DELETE TEMP FILE
-        # =================================
-
         try:
 
-            if os.path.exists(output_file):
+            if os.path.exists(
+                output_file
+            ):
 
-                os.remove(output_file)
+                os.remove(
+                    output_file
+                )
 
         except:
 

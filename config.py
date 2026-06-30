@@ -1,10 +1,4 @@
 import os
-import warnings
-
-# Suppress the FutureWarning (package still works fine)
-warnings.filterwarnings("ignore", category=FutureWarning)
-
-import google.generativeai as genai
 
 from dotenv import load_dotenv
 
@@ -27,41 +21,7 @@ SARVAM_API_KEY = os.getenv(
 )
 
 # =========================================
-# GEMINI CONFIG
+# TTS SETTINGS
 # =========================================
 
-genai.configure(
-    api_key=GEMINI_API_KEY
-)
-
-# =========================================
-# LOAD MODELS ONCE
-# =========================================
-
-MODELS = [
-
-    genai.GenerativeModel(
-        "gemini-3.1-flash-lite"
-    ),
-
-    genai.GenerativeModel(
-        "gemini-2.5-flash-lite"
-    ),
-
-    genai.GenerativeModel(
-        "gemini-3-flash"
-    )
-
-]
-
-# =========================================
-# VOICE
-# =========================================
-
-VOICE = "en-US-EmmaMultilingualNeural"
-
-# =========================================
-# MEMORY
-# =========================================
-
-MAX_HISTORY = 2
+VOICE = "en-US-AriaNeural"

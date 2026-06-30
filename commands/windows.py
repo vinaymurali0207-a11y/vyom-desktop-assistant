@@ -1,3 +1,4 @@
+import re
 import pyautogui
 import pygetwindow as gw
 
@@ -10,17 +11,37 @@ def handle_windows(text):
     text = text.lower().strip()
 
     # =====================================
+    # REMOVE PUNCTUATION
+    # =====================================
+
+    text = re.sub(
+        r"[^\w\s]",
+        "",
+        text
+    )
+
+    # =====================================
     # STT NORMALIZATION
     # =====================================
 
     replacements = {
 
-        "di": "the",
-        "switch the window": "switch window",
-        "switch to another window": "switch window",
-        "switch another window": "switch window"
+    "di": "the",
 
-    }
+    "switch the window": "switch window",
+    "switch to another window": "switch window",
+    "switch another window": "switch window",
+
+    "change the window": "switch window",
+    "change window": "switch window",
+
+    "next window": "switch window",
+
+    "go to another window": "switch window",
+
+    "move to another window": "switch window"
+
+}
 
     for old, new in replacements.items():
 
@@ -48,6 +69,158 @@ def handle_windows(text):
     except:
 
         pass
+
+    # =====================================
+    # SWITCH TO SPECIFIC APP
+    # =====================================
+
+    if text.startswith("switch to"):
+
+        target = (
+            text.replace(
+                "switch to",
+                ""
+            ).strip()
+        )
+
+        # =================================
+        # REMOVE DUPLICATES
+        # =================================
+
+        target = " ".join(
+            dict.fromkeys(
+                target.split()
+            )
+        )
+
+        try:
+
+            windows = gw.getAllTitles()
+
+            for title in windows:
+
+                lower_title = title.lower()
+
+                # =============================
+                # CHROME
+                # =============================
+
+                if (
+                    target == "chrome"
+                    and
+                    "chrome" in lower_title
+                ):
+
+                    win = gw.getWindowsWithTitle(
+                        title
+                    )[0]
+
+                    try:
+
+                        if win.isMinimized:
+
+                            win.restore()
+
+                        win.activate()
+
+                    except:
+
+                        pass
+
+                    return {
+                        "success": True,
+                        "reply":
+                        "Switched to Chrome."
+                    }
+
+                # =============================
+                # VS CODE
+                # =============================
+
+                if (
+                    target == "vscode"
+                    or
+                    target == "vs code"
+                ):
+
+                    if (
+                        "visual studio code"
+                        in lower_title
+                        or
+                        "code" in lower_title
+                    ):
+
+                        win = (
+                            gw.getWindowsWithTitle(
+                                title
+                            )[0]
+                        )
+
+                        try:
+
+                            if win.isMinimized:
+
+                                win.restore()
+
+                            win.activate()
+
+                        except:
+
+                            pass
+
+                        return {
+                            "success": True,
+                            "reply":
+                            "Switched to VS Code."
+                        }
+
+                # =============================
+                # NOTEPAD
+                # =============================
+
+                if (
+                    target == "notepad"
+                    and
+                    "notepad" in lower_title
+                ):
+
+                    win = gw.getWindowsWithTitle(
+                        title
+                    )[0]
+
+                    try:
+
+                        if win.isMinimized:
+
+                            win.restore()
+
+                        win.activate()
+
+                    except:
+
+                        pass
+
+                    return {
+                        "success": True,
+                        "reply":
+                        "Switched to Notepad."
+                    }
+
+            return {
+                "success": True,
+                "reply":
+                f"{target} window not found."
+            }
+
+        except Exception as e:
+
+            print(e)
+
+            return {
+                "success": True,
+                "reply":
+                "Failed to switch app."
+            }
 
     # =====================================
     # NEW TAB
@@ -150,7 +323,7 @@ def handle_windows(text):
         }
 
     # =====================================
-    # MINIMIZE
+    # MINIMIZE WINDOW
     # =====================================
 
     if "minimize" in text:
@@ -166,7 +339,7 @@ def handle_windows(text):
         }
 
     # =====================================
-    # MAXIMIZE
+    # MAXIMIZE WINDOW
     # =====================================
 
     if "maximize" in text:

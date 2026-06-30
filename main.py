@@ -1,39 +1,28 @@
-from stt import (
-    record_audio,
-    speech_to_text
-)
+from stt import speech_to_text
 
 from tts import speak
 
+from brain import ask_gemini
+
 from router import (
     handle_local_commands
-)
-
-from brain import get_reply
-
-from actions import (
-    execute_action
 )
 
 # =========================================
 # MAIN LOOP
 # =========================================
 
-if __name__ == "__main__":
+print(
+    "\nVyom Voice Assistant Ready.\n"
+)
 
-    print("\nVyom Voice Assistant Ready.\n")
+while True:
 
-    while True:
+    try:
 
         input(
-            "Press Enter to speak..."
+            "Press Enter to speak...\n"
         )
-
-        # =================================
-        # RECORD AUDIO
-        # =================================
-
-        record_audio()
 
         # =================================
         # SPEECH TO TEXT
@@ -41,117 +30,90 @@ if __name__ == "__main__":
 
         text = speech_to_text()
 
-        print(f"\nYou: {text}\n")
+        if not text:
+
+            continue
+
+        print(
+            f"\nYou: {text}\n"
+        )
+
+        lower_text = (
+            text.lower().strip()
+        )
+
+        #  =================================
+        # EXIT COMMAND
+        # =================================
+
+        if (
+            "stop" in lower_text
+            or
+            "bye" in lower_text
+            or
+            "goodbye" in lower_text
+        ):
+
+            print(
+                "\nVyom: Goodbye.\n"
+            )
+
+            speak(
+                "Goodbye."
+            )
+
+            break
 
         # =================================
-        # EMPTY INPUT
+        # LOCAL COMMANDS
         # =================================
 
-        if not text.strip():
+        local_result = (
+            handle_local_commands(
+                text
+            )
+        )
+
+        if local_result["success"]:
+
+            print(
+                f"\nVyom: "
+                f"{local_result['reply']}\n"
+            )
+
+            speak(
+                local_result["reply"]
+            )
 
             continue
 
         # =================================
-        # LOWERCASE
+        # GEMINI FALLBACK
         # =================================
 
-        text = text.lower().strip()
+        print(
+            "\nSending to Gemini...\n"
+        )
 
-        # =================================
-        # STOP COMMAND
-        # =================================
+        ai_result = ask_gemini(
+            text
+        )
 
-        if "stop" in text:
+        reply = ai_result.get(
+            "reply",
+            "I could not understand."
+        )
 
-            reply = "Goodbye."
+        print(
+            f"\nVyom: {reply}\n"
+        )
 
-            print(f"\nVyom: {reply}\n")
+        speak(reply)
 
-            speak(reply)
+    except Exception as e:
 
-            break
+        print(
+            "\nERROR:\n"
+        )
 
-        try:
-
-            # =================================
-            # LOCAL COMMANDS FIRST
-            # =================================
-
-            local_result = (
-                handle_local_commands(
-                    text
-                )
-            )
-
-            # =================================
-            # LOCAL COMMAND SUCCESS
-            # =================================
-
-            if local_result["success"]:
-
-                local_reply = (
-                    local_result["reply"]
-                )
-
-                print(
-                    f"\nVyom: "
-                    f"{local_reply}\n"
-                )
-
-                speak(local_reply)
-
-                continue
-
-            # =================================
-            # GEMINI RESPONSE
-            # =================================
-
-            result = get_reply(text)
-
-            action = (
-                result["action"]
-            )
-
-            value = (
-                result["value"]
-            )
-
-            reply = (
-                result["reply"]
-            )
-
-            print(
-                f"\nVyom: {reply}\n"
-            )
-
-            # =================================
-            # EXECUTE ACTION
-            # =================================
-
-            execute_action(
-                action,
-                value
-            )
-
-            # =================================
-            # CLEAN RESPONSE
-            # =================================
-
-            clean_reply = (
-                reply
-                .replace("\n", " ")
-                .replace("*", "")
-                .replace("#", "")
-            )
-
-            # =================================
-            # SPEAK RESPONSE
-            # =================================
-
-            speak(clean_reply)
-
-        except Exception as e:
-
-            print("\nERROR:\n")
-
-            print(e)
+        print(e)

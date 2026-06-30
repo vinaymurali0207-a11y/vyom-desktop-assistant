@@ -1,37 +1,18 @@
 import sounddevice as sd
-import soundfile as sf
+from scipy.io.wavfile import write
 import requests
 
-from config import SARVAM_API_KEY
+from config import (
+    SARVAM_API_KEY
+)
 
 # =========================================
-# RECORD AUDIO
+# RECORD SETTINGS
 # =========================================
 
-def record_audio():
+DURATION = 5
 
-    fs = 16000
-
-    seconds = 5
-
-    print("\nSpeak now...\n")
-
-    audio = sd.rec(
-        int(seconds * fs),
-        samplerate=fs,
-        channels=1,
-        dtype='float32'
-    )
-
-    sd.wait()
-
-    sf.write(
-        "input.wav",
-        audio,
-        fs
-    )
-
-    print("\nRecording complete.\n")
+SAMPLERATE = 16000
 
 # =========================================
 # SPEECH TO TEXT
@@ -39,55 +20,148 @@ def record_audio():
 
 def speech_to_text():
 
-    url = "https://api.sarvam.ai/speech-to-text"
-
-    headers = {
-        "api-subscription-key":
-        SARVAM_API_KEY
-    }
-
-    files = {
-        "file": (
-            "input.wav",
-            open("input.wav", "rb"),
-            "audio/wav"
-        )
-    }
-
-    data = {
-        "language_code": "en-IN"
-    }
-
     try:
 
-        print("\nSending audio to Sarvam...\n")
+        print(
+            "\nSpeak now...\n"
+        )
+
+        # =================================
+        # RECORD AUDIO
+        # =================================
+
+        recording = sd.rec(
+
+            int(
+                DURATION * SAMPLERATE
+            ),
+
+            samplerate=SAMPLERATE,
+
+            channels=1,
+
+            dtype="int16"
+
+        )
+
+        sd.wait()
+
+        # =================================
+        # SAVE AUDIO
+        # =================================
+
+        write(
+
+            "input.wav",
+
+            SAMPLERATE,
+
+            recording
+
+        )
+
+        print(
+            "\nRecording complete.\n"
+        )
+
+        print(
+            "\nSending audio to Sarvam...\n"
+        )
+
+        # =================================
+        # API REQUEST
+        # =================================
+
+        url = (
+            "https://api.sarvam.ai"
+            "/speech-to-text"
+        )
+
+        headers = {
+
+            "api-subscription-key":
+            SARVAM_API_KEY
+
+        }
+
+        files = {
+
+    "file": (
+
+        "input.wav",
+
+        open(
+            "input.wav",
+            "rb"
+        ),
+
+        "audio/wav"
+
+    )
+
+}
+
+        data = {
+
+            "language_code":
+            "en-IN"
+
+        }
+
+        # =================================
+        # SEND REQUEST
+        # =================================
 
         response = requests.post(
+
             url,
+
             headers=headers,
+
             files=files,
+
             data=data,
-            timeout=12
+
+            timeout=60
+
         )
+
+        # =================================
+        # DEBUG STATUS
+        # =================================
+
+        print(
+            "\nSTATUS CODE:\n"
+        )
+
+        print(
+            response.status_code
+        )
+
+        # =================================
+        # DEBUG RESPONSE
+        # =================================
 
         result = response.json()
 
-        transcript = result.get(
+        print(
+            "\nSARVAM RESPONSE:\n"
+        )
+
+        print(result)
+
+        # =================================
+        # GET TRANSCRIPT
+        # =================================
+
+        text = result.get(
             "transcript",
             ""
         )
 
-        return transcript
-
-    except requests.exceptions.Timeout:
-
-        print("\nSarvam timeout.\n")
-
-        return ""
+        return text.strip()
 
     except Exception as e:
-
-        print("\nSTT Error:\n")
 
         print(e)
 

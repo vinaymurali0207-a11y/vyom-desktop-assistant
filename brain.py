@@ -1,176 +1,151 @@
-import time
-import json
+import re
 
-from config import MODELS
-
-from memory import (
-    add_message,
-    get_memory_context
-)
+from services.gemini_service import generate_response
+from memory import session_memory
 
 # =========================================
-# GET AI REPLY
+# PERSON PATTERNS
 # =========================================
 
-def get_reply(user_text):
+PERSON_PATTERNS = [
 
-    # =====================================
-    # STORE USER MESSAGE
-    # =====================================
+    r"who is (.+)",
+    r"tell me about (.+)",
 
-    add_message(
-        "User",
-        user_text
-    )
+]
 
-    # =====================================
-    # MEMORY CONTEXT
-    # =====================================
+# =========================================
+# ASK GEMINI
+# =========================================
 
-    memory_context = get_memory_context()
+def ask_gemini(text):
 
-    # =====================================
-    # JSON PROMPT
-    # =====================================
+    try:
 
-    prompt = f"""
-    You are Vyom, an AI assistant.
+        # =========================================
+        # SIMPLE PERSON MEMORY
+        # =========================================
 
-    You must ALWAYS reply ONLY in valid JSON.
+        lower_text = text.lower()
 
-    Supported actions:
-    - open_app
-    - search_google
-    - type_text
-    - none
+        for pattern in PERSON_PATTERNS:
 
-    JSON format:
+            match = re.match(pattern, lower_text)
 
-    {{
-      "action": "action_name",
-      "value": "action value",
-      "reply": "short natural reply"
-    }}
+            if match:
 
-    Examples:
+                person = (
+                    match.group(1)
+                    .strip()
+                    .replace("?", "")
+                    .replace(".", "")
+                )
 
-    User: open chrome
+                if person not in [
+                    "his",
+                    "him",
+                    "he",
+                    "her",
+                    "she",
+                    "their",
+                    "them",
+                    "on his",
+                    "on her"
+                ]:
 
-    {{
-      "action": "open_app",
-      "value": "chrome",
-      "reply": "Opening Chrome."
-    }}
+                    session_memory["last_person"] = person
+                    session_memory["last_topic"] = person
 
-    User: search python tutorials
+                    print("\nPERSON SAVED:\n")
+                    print(person)
 
-    {{
-      "action": "search_google",
-      "value": "python tutorials",
-      "reply": "Searching Python tutorials."
-    }}
+                break
 
-    User: hello
+        # =========================================
+        # Resolve follow-up questions
+        # =========================================
 
-    {{
-      "action": "none",
-      "value": "",
-      "reply": "Hello."
-    }}
+        if session_memory["last_person"]:
 
-    Conversation:
-    {memory_context}
-
-    User:
-    {user_text}
-    """
-
-    # =====================================
-    # TRY MODELS
-    # =====================================
-
-    for model in MODELS:
-
-        try:
-
-            print("\nSending to Gemini...\n")
-
-            start = time.time()
-
-            response = model.generate_content(
-                prompt
-            )
-
-            end = time.time()
-
-            print(
-                f"\nGemini Time: "
-                f"{end - start:.2f} sec\n"
-            )
-
-            raw_reply = response.text.strip()
-
-            print(
-                f"\nRAW AI:\n{raw_reply}\n"
-            )
-
-            # =================================
-            # PARSE JSON
-            # =================================
-
-            data = json.loads(
-                raw_reply
-            )
-
-            reply = data.get(
-                "reply",
-                ""
-            )
-
-            action = data.get(
-                "action",
-                "none"
-            )
-
-            value = data.get(
-                "value",
-                ""
-            )
-
-            # =================================
-            # STORE AI REPLY
-            # =================================
-
-            add_message(
-                "Vyom",
-                reply
-            )
-
-            return {
-
-                "reply": reply,
-                "action": action,
-                "value": value
-
+            replacements = {
+                " his ": f" {session_memory['last_person']} ",
+                " him ": f" {session_memory['last_person']} ",
+                " he ": f" {session_memory['last_person']} ",
+                " her ": f" {session_memory['last_person']} ",
+                " she ": f" {session_memory['last_person']} ",
+                " their ": f" {session_memory['last_person']} ",
+                " them ": f" {session_memory['last_person']} ",
             }
 
-        except Exception as e:
+            temp = " " + text.lower() + " "
 
-            print("\nGemini Error:\n")
+            for old, new in replacements.items():
+                temp = temp.replace(old, new)
 
-            print(e)
+            text = temp.strip()
 
-            continue
+            print("\nResolved Query:\n")
+            print(text)
 
-    return {
+        # =========================================
+        # SYSTEM PROMPT
+        # =========================================
 
-        "reply":
-        "AI services are unavailable.",
+        system_prompt = f"""
+You are V.Y.O.M, Vinay's personal desktop assistant.
 
-        "action":
-        "none",
+Always refer to yourself as Vyom.
 
-        "value":
-        ""
+Your creator is Vinay.
 
-    }
+Never say you are Google Gemini.
+
+Never introduce yourself as an AI model unless asked.
+
+Always answer as Vyom.
+
+Current Session Memory
+
+Last Person:
+{session_memory["last_person"]}
+
+Last Search:
+{session_memory["last_search"]}
+
+Last Topic:
+{session_memory["last_topic"]}
+
+User:
+
+{text}
+"""
+
+        # =========================================
+        # GEMINI
+        # =========================================
+
+        reply = generate_response(system_prompt)
+
+        return {
+
+            "action": "none",
+
+            "value": "",
+
+            "reply": reply
+
+        }
+
+    except Exception as e:
+
+        print(e)
+
+        return {
+
+            "action": "none",
+
+            "value": "",
+
+            "reply": "Something went wrong."
+
+        }
