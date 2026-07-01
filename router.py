@@ -21,12 +21,7 @@ def handle_local_commands(text):
 
     if plan.get("steps"):
 
-        execute_plan(plan)
-
-        return {
-            "success": True,
-            "reply": "Done."
-        }
+        return execute_plan(plan)
 
     handlers = [
 
@@ -48,18 +43,31 @@ def handle_local_commands(text):
 
             result = handler(text)
 
-            if result["success"]:
+            message = result.get(
+                "message",
+                result.get("reply", "")
+            )
 
-                return result
+            if result["success"] or message:
+
+                return {
+                    "success": result["success"],
+                    "message": message,
+                }
 
         except Exception as e:
 
-            print(e)
+            print(f"Local Command Error: {e}")
+
+            return {
+                "success": False,
+                "message": f"Command failed: {e}",
+            }
 
     return {
 
         "success": False,
 
-        "reply": ""
+        "message": ""
 
     }

@@ -34,19 +34,45 @@ def play_first_video():
 
     print("YouTube -> Playing first video")
 
-    time.sleep(2)
+    try:
+        time.sleep(2)
 
-    pyautogui.press("tab")
+        pyautogui.press("tab")
 
-    pyautogui.press("enter")
+        pyautogui.press("enter")
+
+        return {
+            "success": True,
+            "message": "Playing the first YouTube video.",
+        }
+
+    except Exception as error:
+        print(f"YouTube Error: {error}")
+        return {
+            "success": False,
+            "message": f"Could not play the first YouTube video: {error}",
+        }
 
 
 def play_second_video():
 
     print("YouTube -> Playing second video")
 
-    time.sleep(2)
+    try:
+        time.sleep(2)
 
-    pyautogui.press("tab", presses=2)
+        pyautogui.press("tab", presses=2)
 
-    pyautogui.press("enter")
+        pyautogui.press("enter")
+
+        return {
+            "success": True,
+            "message": "Playing the second YouTube video.",
+        }
+
+    except Exception as error:
+        print(f"YouTube Error: {error}")
+        return {
+            "success": False,
+            "message": f"Could not play the second YouTube video: {error}",
+        }

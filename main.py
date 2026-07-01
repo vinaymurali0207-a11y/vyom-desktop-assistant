@@ -74,15 +74,18 @@ while True:
             )
         )
 
-        if local_result["success"]:
+        if (
+            local_result["success"]
+            or local_result.get("message")
+        ):
 
             print(
                 f"\nVyom: "
-                f"{local_result['reply']}\n"
+                f"{local_result['message']}\n"
             )
 
             speak(
-                local_result["reply"]
+                local_result["message"]
             )
 
             continue

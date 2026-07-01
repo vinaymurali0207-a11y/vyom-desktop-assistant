@@ -145,6 +145,13 @@ def find_shortcut(name):
 
 def open_app(name):
 
+    if not isinstance(name, str) or not name.strip():
+        return {
+            "success": False,
+            "message": "An application, website, or folder name is required.",
+        }
+
+    requested_name = name.strip()
     name = (
         name.lower()
         .replace(".", "")
@@ -169,25 +176,43 @@ def open_app(name):
 
         folder = FOLDERS[name]
 
-        if folder == "explorer":
+        try:
 
-            os.startfile("explorer")
+            if folder == "explorer":
 
-            return True
+                os.startfile("explorer")
 
-        if isinstance(folder, str) and folder.startswith("shell:"):
+                return {
+                    "success": True,
+                    "message": f"Opened {requested_name}.",
+                }
 
-            os.startfile(folder)
+            if isinstance(folder, str) and folder.startswith("shell:"):
 
-            return True
+                os.startfile(folder)
 
-        if os.path.exists(folder):
+                return {
+                    "success": True,
+                    "message": f"Opened {requested_name}.",
+                }
 
-            print(f"Opening folder: {folder}")
+            if os.path.exists(folder):
 
-            os.startfile(folder)
+                print(f"Opening folder: {folder}")
 
-            return True
+                os.startfile(folder)
+
+                return {
+                    "success": True,
+                    "message": f"Opened {requested_name}.",
+                }
+
+        except OSError as error:
+            print(f"Open Error: {error}")
+            return {
+                "success": False,
+                "message": f"Could not open {requested_name}: {error}",
+            }
 
     # ------------------------------------
     # START MENU SHORTCUT
@@ -208,7 +233,11 @@ def open_app(name):
 
         except Exception as e:
 
-            print(e)
+            print(f"Open Error: {e}")
+            return {
+                "success": False,
+                "message": f"Could not open {requested_name}: {e}",
+            }
 
     # ------------------------------------
     # EXECUTABLE
@@ -220,9 +249,20 @@ def open_app(name):
 
         print(f"Found executable:\n{exe}")
 
-        subprocess.Popen(exe)
+        try:
+            subprocess.Popen(exe)
 
-        return True
+            return {
+                "success": True,
+                "message": f"Opened {requested_name}.",
+            }
+
+        except OSError as error:
+            print(f"Open Error: {error}")
+            return {
+                "success": False,
+                "message": f"Could not open {requested_name}: {error}",
+            }
 
     # ------------------------------------
     # WEBSITE
@@ -248,7 +288,7 @@ def open_app(name):
 
         print(f"Opening website:\n{website}")
 
-        open_url(
+        opened = open_url(
 
             website,
 
@@ -256,7 +296,16 @@ def open_app(name):
 
         )
 
-        return True
+        if opened:
+            return {
+                "success": True,
+                "message": f"Opened {requested_name}.",
+            }
+
+        return {
+            "success": False,
+            "message": f"Could not open {requested_name} in the browser.",
+        }
 
     # ------------------------------------
     # GOOGLE SEARCH
@@ -265,7 +314,7 @@ def open_app(name):
     print("Application not found.")
     print("Opening Google Search...")
 
-    open_url(
+    opened = open_url(
 
         f"https://www.google.com/search?q={name}",
 
@@ -273,4 +322,12 @@ def open_app(name):
 
     )
 
-    return False
+    message = f"Could not find {requested_name}."
+
+    if opened:
+        message += " Opened a Google search instead."
+
+    return {
+        "success": False,
+        "message": message,
+    }

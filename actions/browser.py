@@ -16,20 +16,35 @@ from urllib.parse import quote
 
 def browser_action(intent):
 
-    if intent == "new_tab":
-        new_tab()
+    actions = {
+        "new_tab": (new_tab, "Opened a new tab."),
+        "close_tab": (close_tab, "Closed the current tab."),
+        "refresh": (refresh, "Refreshed the page."),
+        "back": (back, "Went back."),
+        "forward": (forward, "Went forward."),
+    }
 
-    elif intent == "close_tab":
-        close_tab()
+    if intent not in actions:
+        return {
+            "success": False,
+            "message": f"Unsupported browser action: {intent}.",
+        }
 
-    elif intent == "refresh":
-        refresh()
+    action, message = actions[intent]
 
-    elif intent == "back":
-        back()
+    try:
+        action()
+        return {
+            "success": True,
+            "message": message,
+        }
 
-    elif intent == "forward":
-        forward()
+    except Exception as error:
+        print(f"Browser Action Error: {error}")
+        return {
+            "success": False,
+            "message": f"Browser action failed: {error}",
+        }
 
 
 # --------------------------
@@ -38,54 +53,122 @@ def browser_action(intent):
 
 def google_search(query):
 
-    webbrowser.open(
+    return webbrowser.open(
         f"https://www.google.com/search?q={query}"
     )
 
 
 def youtube_search(query):
 
-    webbrowser.open(
+    return webbrowser.open(
         f"https://www.youtube.com/results?search_query={query}"
     )
 
 
 def spotify_search(query):
 
-    webbrowser.open(
+    return webbrowser.open(
         f"https://open.spotify.com/search/{query}"
     )
 
 
 def search_google(query):
 
-    google_search(
-        quote(query)
-    )
+    if not isinstance(query, str) or not query.strip():
+        return {
+            "success": False,
+            "message": "A search query is required.",
+        }
 
-    return True
+    try:
+        opened = google_search(
+            quote(query)
+        )
+
+        if not opened:
+            return {
+                "success": False,
+                "message": "Windows could not open the browser for the search.",
+            }
+
+        return {
+            "success": True,
+            "message": f"Searching for {query}.",
+        }
+
+    except Exception as error:
+        print(f"Search Error: {error}")
+        return {
+            "success": False,
+            "message": f"Search failed: {error}",
+        }
 
 
 def search_youtube(query):
 
-    youtube_search(
-        quote(query)
-    )
+    if not isinstance(query, str) or not query.strip():
+        return {
+            "success": False,
+            "message": "A YouTube search query is required.",
+        }
 
-    return True
+    try:
+        opened = youtube_search(
+            quote(query)
+        )
+
+        return {
+            "success": bool(opened),
+            "message": (
+                f"Searching YouTube for {query}."
+                if opened
+                else "Windows could not open YouTube."
+            ),
+        }
+
+    except Exception as error:
+        print(f"YouTube Search Error: {error}")
+        return {
+            "success": False,
+            "message": f"YouTube search failed: {error}",
+        }
 
 
 def search_spotify(query):
 
-    spotify_search(
-        quote(query)
-    )
+    if not isinstance(query, str) or not query.strip():
+        return {
+            "success": False,
+            "message": "A Spotify search query is required.",
+        }
 
-    return True
+    try:
+        opened = spotify_search(
+            quote(query)
+        )
+
+        return {
+            "success": bool(opened),
+            "message": (
+                f"Searching Spotify for {query}."
+                if opened
+                else "Windows could not open Spotify."
+            ),
+        }
+
+    except Exception as error:
+        print(f"Spotify Search Error: {error}")
+        return {
+            "success": False,
+            "message": f"Spotify search failed: {error}",
+        }
 
 
 def open_url(url, site=None):
 
-    webbrowser.open(url)
+    try:
+        return webbrowser.open(url)
 
-    return True
+    except Exception as error:
+        print(f"Open URL Error: {error}")
+        return False

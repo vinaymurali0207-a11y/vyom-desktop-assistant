@@ -50,7 +50,7 @@ def handle_screenshot(text):
 
             return {
                 "success": True,
-                "reply":
+                "message":
                 "Screenshot saved successfully."
             }
 
@@ -59,8 +59,8 @@ def handle_screenshot(text):
             print(e)
 
             return {
-                "success": True,
-                "reply": "Screenshot failed."
+                "success": False,
+                "message": f"Screenshot failed: {e}"
             }
 
     # =====================================
@@ -75,7 +75,7 @@ def handle_screenshot(text):
 
         return {
             "success": True,
-            "reply":
+            "message":
             (
                 "Screenshots are saved in "
                 "your Pictures Screenshots folder."
@@ -88,5 +88,5 @@ def handle_screenshot(text):
 
     return {
         "success": False,
-        "reply": ""
+        "message": ""
     }
