@@ -152,6 +152,11 @@ def open_app(name):
         }
 
     requested_name = name.strip()
+    requested_path = os.path.abspath(
+        os.path.expandvars(
+            os.path.expanduser(requested_name)
+        )
+    )
     name = (
         name.lower()
         .replace(".", "")
@@ -214,6 +219,22 @@ def open_app(name):
                 "message": f"Could not open {requested_name}: {error}",
             }
 
+    # Resolved context may point to an arbitrary file or nested folder.
+    if os.path.exists(requested_path):
+
+        try:
+            os.startfile(requested_path)
+            return {
+                "success": True,
+                "message": f"Opened {requested_name}.",
+            }
+
+        except OSError as error:
+            return {
+                "success": False,
+                "message": f"Could not open {requested_name}: {error}",
+            }
+
     # ------------------------------------
     # START MENU SHORTCUT
     # ------------------------------------
@@ -229,7 +250,10 @@ def open_app(name):
 
             os.startfile(app["path"])
 
-            return True
+            return {
+                "success": True,
+                "message": f"Opened {requested_name}.",
+            }
 
         except Exception as e:
 

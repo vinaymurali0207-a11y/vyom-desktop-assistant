@@ -10,6 +10,7 @@ session_memory = {
 
     "last_search": "",
     "last_url": "",
+    "current_url": "",
     "current_browser": "",
     "current_tab": "",
 

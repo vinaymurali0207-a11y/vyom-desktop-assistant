@@ -15,9 +15,24 @@ Supported intents:
 
 open
 search
+play
 play_song
 play_first_video
 play_second_video
+open_first_result
+pause_media
+resume_media
+next_media
+previous_media
+mute_media
+unmute_media
+volume_up
+volume_down
+shuffle_media
+repeat_media
+fullscreen_media
+exit_fullscreen
+run_file
 open_folder
 create_folder
 create_file
@@ -91,6 +106,25 @@ Rules:
     application's processes.
 15. Use lock_pc, sleep_pc, restart_pc, shutdown_pc, or sign_out only when the
     user explicitly requests that system action.
+16. Preserve conversational references such as "it", "this", "that", "there",
+    "previous folder", "previous file", "previous app", "current app", and
+    "current folder". A context resolver will replace them after planning.
+17. Use open_first_result to open the first result of the current search.
+18. Use pause_media or resume_media for the current song or video.
+19. Use run_file to run a file. Keep the referenced file in "value".
+20. Use play for a requested song, video, trailer, or search result. Keep only
+    the requested media or result in "value".
+21. For routed search/play steps, "target_app" is optional.
+22. If search or play explicitly names a supported app with "on", return only
+    one search or play step. Put the normalized app name in "target_app" and
+    keep the app name out of "value". Supported apps are Google, Chrome, Edge,
+    Firefox, YouTube, Spotify, GitHub, ChatGPT, Claude, Gemini, Gmail, and VS
+    Code.
+23. If search or play does not name an app, do not add target_app. The action
+    router will use the current app from session memory.
+24. Use next_media, previous_media, mute_media, unmute_media, volume_up,
+    volume_down, shuffle_media, repeat_media, fullscreen_media, or
+    exit_fullscreen for media controls.
 
 Examples:
 
@@ -133,12 +167,9 @@ Output:
     "intent":"multi_action",
     "steps":[
         {
-            "intent":"open",
-            "value":"spotify"
-        },
-        {
-            "intent":"play_song",
-            "value":"believer"
+            "intent":"play",
+            "value":"believer",
+            "target_app":"spotify"
         }
     ]
 }
@@ -158,6 +189,22 @@ Output:
         {
             "intent":"search",
             "value":"salaar"
+        }
+    ]
+}
+
+User:
+Play Believer on YouTube
+
+Output:
+
+{
+    "intent":"multi_action",
+    "steps":[
+        {
+            "intent":"play",
+            "value":"believer",
+            "target_app":"youtube"
         }
     ]
 }
@@ -282,12 +329,9 @@ Output:
     "intent":"multi_action",
     "steps":[
         {
-            "intent":"open",
-            "value":"google"
-        },
-        {
             "intent":"search",
-            "value":"python"
+            "value":"python",
+            "target_app":"google"
         }
     ]
 }
@@ -301,12 +345,9 @@ Output:
     "intent":"multi_action",
     "steps":[
         {
-            "intent":"open",
-            "value":"youtube"
-        },
-        {
             "intent":"search",
-            "value":"interstellar"
+            "value":"interstellar",
+            "target_app":"youtube"
         }
     ]
 }
@@ -320,12 +361,41 @@ Output:
     "intent":"multi_action",
     "steps":[
         {
-            "intent":"open",
-            "value":"spotify"
-        },
+            "intent":"search",
+            "value":"believer",
+            "target_app":"spotify"
+        }
+    ]
+}
+
+User:
+Search GPT-5 on ChatGPT
+
+Output:
+
+{
+    "intent":"multi_action",
+    "steps":[
         {
             "intent":"search",
-            "value":"believer"
+            "value":"GPT-5",
+            "target_app":"chatgpt"
+        }
+    ]
+}
+
+User:
+Search MCP on Claude
+
+Output:
+
+{
+    "intent":"multi_action",
+    "steps":[
+        {
+            "intent":"search",
+            "value":"MCP",
+            "target_app":"claude"
         }
     ]
 }
@@ -419,6 +489,81 @@ Output:
         {
             "intent":"lock_pc",
             "value":""
+        }
+    ]
+}
+
+User:
+Open the first result
+
+Output:
+
+{
+    "intent":"multi_action",
+    "steps":[
+        {
+            "intent":"open_first_result",
+            "value":""
+        }
+    ]
+}
+
+User:
+Pause it
+
+Output:
+
+{
+    "intent":"multi_action",
+    "steps":[
+        {
+            "intent":"pause_media",
+            "value":"it"
+        }
+    ]
+}
+
+User:
+Next song
+
+Output:
+
+{
+    "intent":"multi_action",
+    "steps":[
+        {
+            "intent":"next_media",
+            "value":""
+        }
+    ]
+}
+
+User:
+Exit fullscreen
+
+Output:
+
+{
+    "intent":"multi_action",
+    "steps":[
+        {
+            "intent":"exit_fullscreen",
+            "value":""
+        }
+    ]
+}
+
+User:
+Run it
+
+Output:
+
+{
+    "intent":"multi_action",
+    "steps":[
+        {
+            "intent":"run_file",
+            "value":"it"
         }
     ]
 }

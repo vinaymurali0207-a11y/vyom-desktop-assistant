@@ -8,7 +8,11 @@ WEBSITES = {
 
     "github": "https://github.com",
 
+    "github desktop": "https://github.com",
+
     "chatgpt": "https://chat.openai.com",
+
+    "claude": "https://claude.ai",
 
     "gemini": "https://gemini.google.com",
 
