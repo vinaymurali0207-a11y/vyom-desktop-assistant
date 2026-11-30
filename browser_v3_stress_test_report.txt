@@ -1,0 +1,87 @@
+======================================================================
+BROWSER V3 STRESS TEST VALIDATION REPORT
+======================================================================
+Generated: 2026-08-02T08:44:25.986984
+
+RESOURCE STATISTICS
+----------------------------------------------------------------------
+  elapsed_seconds: 1173.84
+  initial_memory_mb: 35.17
+  peak_memory_mb: 52.39
+  avg_memory_mb: 46.81
+  current_memory_mb: 52.39
+  memory_leak_mb: 17.22
+  avg_cpu_percent: 26.52
+  sample_count: 250
+
+BROWSER RESOURCE STATISTICS
+----------------------------------------------------------------------
+  total_samples: 255
+  browser_count:
+    min: 1
+    max: 1
+    avg: 1.00
+    final: 1
+  context_count:
+    min: 1
+    max: 1
+    avg: 1.00
+    final: 1
+  page_count:
+    min: 0
+    max: 10
+    avg: 1.78
+    final: 0
+  queue_length:
+    min: 0
+    max: 0
+    avg: 0.00
+    final: 0
+  final_state: ready
+  final_recovery_count: 1
+
+TEST RESULTS
+----------------------------------------------------------------------
+  Test: alternate_google_youtube
+    Iterations: 100
+    Errors: 5
+    Error details:
+      - Iteration 0: 'memory_mb'
+      - Iteration 10: 'memory_mb'
+      - Iteration 20: 'memory_mb'
+      - Iteration 30: 'memory_mb'
+      - Iteration 40: 'memory_mb'
+
+  Test: multiple_tabs
+    Iterations: 10
+    Errors: 0
+
+  Test: tab_switching
+    Iterations: 50
+    Errors: 0
+
+  Test: search_and_navigation
+    Iterations: 20
+    Errors: 0
+
+ISSUE DETECTION
+----------------------------------------------------------------------
+  memory_leak: NOT DETECTED
+  zombie_processes: NOT DETECTED
+  dangling_contexts: NOT DETECTED
+  dangling_pages: NOT DETECTED
+  deadlock: NOT DETECTED
+  queue_starvation: NOT DETECTED
+  double_browser_launch: NOT DETECTED
+  duplicate_playwright: NOT DETECTED
+  unexpected_state_transitions: NOT DETECTED
+
+SUMMARY
+----------------------------------------------------------------------
+  Total iterations: 180
+  Total errors: 5
+  Success rate: 97.22%
+  Issues detected: 0/9
+
+  STATUS: PASSED - All tests completed without detected issues
+======================================================================

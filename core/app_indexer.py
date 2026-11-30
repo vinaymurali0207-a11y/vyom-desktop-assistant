@@ -97,4 +97,14 @@ def build_index():
     return apps
 
 
-APP_INDEX = build_index()
+_APP_INDEX = None
+
+
+def get_app_index(force_refresh=False):
+
+    global _APP_INDEX
+
+    if force_refresh or _APP_INDEX is None:
+        _APP_INDEX = build_index()
+
+    return _APP_INDEX

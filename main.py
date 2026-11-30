@@ -1,122 +1,56 @@
-from stt import speech_to_text
+import asyncio
+import logging
 
-from tts import speak
+from core.coordinator import get_coordinator
 
-from brain import ask_gemini
-
-from router import (
-    handle_local_commands
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 
+logger = logging.getLogger(__name__)
+
+
 # =========================================
-# MAIN LOOP
+# ASYNC MAIN ENTRY POINT
 # =========================================
 
-print(
-    "\nVyom Voice Assistant Ready.\n"
-)
+async def async_main():
+    """
+    Main async entry point.
+    
+    This is the single owner of the application's event loop.
+    All execution flows through this async context.
+    """
+    print("\nVyom Voice Assistant Ready.\n")
+    
+    # Initialize the coordinator
+    coordinator = get_coordinator()
+    await coordinator.initialize()
+    
+    # Run the main loop
+    await coordinator.main_loop()
 
-while True:
 
+# =========================================
+# SYNC ENTRY POINT
+# =========================================
+
+def main():
+    """
+    Synchronous entry point that creates the event loop.
+    
+    This is the ONLY place where asyncio.run() should be called.
+    """
     try:
-
-        input(
-            "Press Enter to speak...\n"
-        )
-
-        # =================================
-        # SPEECH TO TEXT
-        # =================================
-
-        text = speech_to_text()
-
-        if not text:
-
-            continue
-
-        print(
-            f"\nYou: {text}\n"
-        )
-
-        lower_text = (
-            text.lower().strip()
-        )
-
-        #  =================================
-        # EXIT COMMAND
-        # =================================
-
-        if (
-            "stop" in lower_text
-            or
-            "bye" in lower_text
-            or
-            "goodbye" in lower_text
-        ):
-
-            print(
-                "\nVyom: Goodbye.\n"
-            )
-
-            speak(
-                "Goodbye."
-            )
-
-            break
-
-        # =================================
-        # LOCAL COMMANDS
-        # =================================
-
-        local_result = (
-            handle_local_commands(
-                text
-            )
-        )
-
-        if (
-            local_result["success"]
-            or local_result.get("message")
-        ):
-
-            print(
-                f"\nVyom: "
-                f"{local_result['message']}\n"
-            )
-
-            speak(
-                local_result["message"]
-            )
-
-            continue
-
-        # =================================
-        # GEMINI FALLBACK
-        # =================================
-
-        print(
-            "\nSending to Gemini...\n"
-        )
-
-        ai_result = ask_gemini(
-            text
-        )
-
-        reply = ai_result.get(
-            "reply",
-            "I could not understand."
-        )
-
-        print(
-            f"\nVyom: {reply}\n"
-        )
-
-        speak(reply)
-
+        asyncio.run(async_main())
+    except KeyboardInterrupt:
+        print("\nVyom: Shutting down...\n")
     except Exception as e:
+        logger.error(f"Fatal error: {e}")
+        print(f"\nFATAL ERROR: {e}\n")
 
-        print(
-            "\nERROR:\n"
-        )
 
-        print(e)
+if __name__ == "__main__":
+    main()

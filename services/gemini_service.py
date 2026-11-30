@@ -1,7 +1,10 @@
 from google import genai
 import json
+import logging
 
 from config import GEMINI_API_KEY
+
+logger = logging.getLogger(__name__)
 
 # =========================================
 # GEMINI CLIENT
@@ -30,11 +33,19 @@ MODELS = [
 ]
 
 # =========================================
-# NORMAL CHAT RESPONSE
+# NORMAL CHAT RESPONSE (ASYNC)
 # =========================================
 
-def generate_response(prompt):
-
+async def generate_response(prompt):
+    """
+    Generate a response from Gemini asynchronously.
+    
+    Args:
+        prompt: The prompt to send to Gemini
+        
+    Returns:
+        The generated text response
+    """
     last_error = None
 
     for model in MODELS:
@@ -43,7 +54,7 @@ def generate_response(prompt):
 
             print(f"\nTrying model: {model}")
 
-            response = client.models.generate_content(
+            response = await client.aio.models.generate_content(
                 model=model,
                 contents=prompt
             )
@@ -63,11 +74,19 @@ def generate_response(prompt):
 
 
 # =========================================
-# JSON PLANNER RESPONSE
+# JSON PLANNER RESPONSE (ASYNC)
 # =========================================
 
-def generate_json_response(prompt):
-
+async def generate_json_response(prompt):
+    """
+    Generate a JSON response from Gemini asynchronously.
+    
+    Args:
+        prompt: The prompt to send to Gemini
+        
+    Returns:
+        The generated JSON text response
+    """
     last_error = None
 
     for model in MODELS:
@@ -76,7 +95,7 @@ def generate_json_response(prompt):
 
             print(f"\nTrying planner model: {model}")
 
-            response = client.models.generate_content(
+            response = await client.aio.models.generate_content(
                 model=model,
                 contents=prompt
             )

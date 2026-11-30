@@ -524,3 +524,68 @@ def bring_to_front(value):
             "success": False,
             "message": f"Could not bring the window to the front: {error}",
         }
+
+
+def snap_window(value=""):
+    """Snap the current window using Win+Arrow keys."""
+
+    try:
+        direction = str(value).lower().strip() if value else ""
+
+        snap_keys = {
+            "left": ("win", "left"),
+            "right": ("win", "right"),
+            "up": ("win", "up"),
+            "top": ("win", "up"),
+            "down": ("win", "down"),
+            "bottom": ("win", "down"),
+            "maximize": ("win", "up"),
+            "minimize": ("win", "down"),
+        }
+
+        keys = snap_keys.get(direction)
+
+        if not keys:
+            return {
+                "success": False,
+                "message": (
+                    f"Unknown snap direction: {value}. "
+                    "Use left, right, up, or down."
+                ),
+            }
+
+        import pyautogui
+        pyautogui.hotkey(*keys)
+
+        return {
+            "success": True,
+            "message": f"Snapped window {direction}.",
+        }
+
+    except Exception as error:
+        print(f"Window Manager Error: {error}")
+        return {
+            "success": False,
+            "message": f"Could not snap window: {error}",
+        }
+
+
+def new_window():
+    """Open a new window for the current application (Ctrl+N)."""
+
+    try:
+        import pyautogui
+        pyautogui.hotkey("ctrl", "n")
+
+        return {
+            "success": True,
+            "message": "Opened a new window.",
+        }
+
+    except Exception as error:
+        print(f"Window Manager Error: {error}")
+        return {
+            "success": False,
+            "message": f"Could not open new window: {error}",
+        }
+

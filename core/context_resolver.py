@@ -1,7 +1,10 @@
 import copy
 import os
 
-from core.folders import FOLDERS
+from pathlib import Path
+
+from actions.file_manager import find_item, resolve_item_path
+from core.folders import FOLDERS, folder_path
 from memory import get_memory
 
 
@@ -29,12 +32,38 @@ APP_INTENTS = {
 }
 
 FILE_INTENTS = {
+    "append_text",
     "copy",
     "delete",
+    "delete_file",
+    "delete_folder",
+    "get_file_info",
     "move",
+    "open_file",
+    "open_folder",
+    "read_file",
     "rename",
     "run",
     "run_file",
+    "search_file",
+    "search_folder",
+    "write_file",
+}
+
+BARE_NAME_FILE_INTENTS = {
+    "copy",
+    "delete",
+    "delete_file",
+    "delete_folder",
+    "get_file_info",
+    "move",
+    "open_file",
+    "open_folder",
+    "read_file",
+    "run",
+    "run_file",
+    "write_file",
+    "append_text",
 }
 
 MEDIA_INTENTS = {
@@ -241,14 +270,65 @@ def _folder_path(value):
     if not isinstance(value, str):
         return value
 
-    folder = FOLDERS.get(value.lower().strip())
+    resolved = folder_path(value)
 
-    if (
-        isinstance(folder, str)
-        and folder != "explorer"
-        and not folder.startswith("shell:")
-    ):
-        return folder
+    if resolved:
+        return resolved
+
+    return value
+
+
+def _is_bare_name(value):
+
+    if not isinstance(value, str) or not value.strip():
+        return False
+
+    if _is_qualified_path(value):
+        return False
+
+    parts = Path(value.replace("\\", "/")).parts
+    return len(parts) == 1
+
+
+def _resolve_bare_name(value, intent):
+
+    folders_only = intent in ("search_folder", "open_folder")
+    files_only = intent in (
+        "run",
+        "run_file",
+        "open_file",
+        "read_file",
+        "write_file",
+        "append_text",
+        "search_file",
+    )
+
+    try:
+        path = resolve_item_path(
+            value,
+            folders_only=folders_only,
+            files_only=files_only,
+        )
+    except ValueError:
+        path = find_item(
+            value,
+            folders_only=folders_only,
+            files_only=files_only,
+        )
+
+    return str(path)
+
+
+def _resolve_file_reference(value, intent):
+
+    if not isinstance(value, str) or not value.strip():
+        return value
+
+    if intent in ("search_folder", "search_file", "rename"):
+        return value
+
+    if _is_bare_name(value):
+        return _resolve_bare_name(value, intent)
 
     return value
 
@@ -341,7 +421,17 @@ def _resolve_value(value, intent, memory):
                 intent,
                 memory,
             )
-            resolved["destination"] = destination
+            resolved["destination"] = _resolve_file_reference(
+                destination,
+                intent,
+            )
+
+        for key in ("source", "target"):
+            if key in resolved and isinstance(resolved[key], str):
+                resolved[key] = _resolve_file_reference(
+                    resolved[key],
+                    intent,
+                )
 
         return resolved, ""
 
@@ -402,6 +492,23 @@ def resolve_step(step, memory=None):
 
     if intent in ("delete", "run", "run_file") and not resolved.get("value"):
         resolved["value"] = resolved.get("target", "")
+
+    if intent in BARE_NAME_FILE_INTENTS.union({"delete"}):
+        value = resolved.get("value", "")
+
+        if isinstance(value, str) and value:
+            resolved["value"] = _resolve_file_reference(value, intent)
+
+        elif isinstance(value, dict):
+            for key in ("source", "target", "path"):
+                if key in value and isinstance(value[key], str):
+                    value[key] = _resolve_file_reference(value[key], intent)
+
+            if "destination" in value and isinstance(value["destination"], str):
+                value["destination"] = _resolve_file_reference(
+                    value["destination"],
+                    intent,
+                )
 
     if (
         intent in ("pause", "pause_media", "resume", "resume_media")

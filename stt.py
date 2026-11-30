@@ -164,8 +164,8 @@ def _default_input_index():
         default_input = _safe_int(default_input, -1)
         if default_input >= 0:
             return default_input
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"Default microphone lookup failed: {exc}")
 
     try:
         default_info = sd.query_devices(kind="input")
@@ -295,8 +295,8 @@ def _flush_audio_input():
 
     try:
         sd.wait()
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"Audio wait warning: {exc}")
 
     time.sleep(RECORDING_FLUSH_DELAY_MS / 1000.0)
 

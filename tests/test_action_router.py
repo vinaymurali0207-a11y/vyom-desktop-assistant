@@ -68,23 +68,17 @@ class ActionRouterTests(unittest.TestCase):
 
         remember("current_app", "youtube")
 
-        with (
-            patch.object(action_router, "search_youtube") as search_youtube,
-            patch.object(action_router, "play_first_video") as play_first,
-        ):
-            search_youtube.return_value = {
+        with patch.object(action_router.media_controller, "play_media") as play_media:
+            play_media.return_value = {
                 "success": True,
-                "message": "Searching YouTube for Believer.",
-            }
-            play_first.return_value = {
-                "success": True,
-                "message": "Playing the first YouTube video.",
+                "message": "Playing Believer on YouTube.",
+                "app": "youtube",
+                "action": "play",
             }
 
             result = action_router.route_action("play", "Believer")
 
-        search_youtube.assert_called_once_with("Believer")
-        play_first.assert_called_once_with()
+        play_media.assert_called_once_with("Believer", target_app="youtube")
         self.assertTrue(result["success"])
         self.assertEqual(result["app"], "youtube")
         self.assertEqual(result["action"], "play")
@@ -93,15 +87,17 @@ class ActionRouterTests(unittest.TestCase):
 
         remember("current_app", "spotify")
 
-        with patch.object(action_router, "play_song") as play_song:
-            play_song.return_value = {
+        with patch.object(action_router.media_controller, "play_media") as play_media:
+            play_media.return_value = {
                 "success": True,
                 "message": "Playing Believer on Spotify.",
+                "app": "spotify",
+                "action": "play",
             }
 
             result = action_router.route_action("play", "Believer")
 
-        play_song.assert_called_once_with("Believer")
+        play_media.assert_called_once_with("Believer", target_app="spotify")
         self.assertTrue(result["success"])
         self.assertEqual(result["app"], "spotify")
 
@@ -132,10 +128,16 @@ class ActionRouterTests(unittest.TestCase):
 
         remember("current_app", "youtube")
 
-        with patch.object(action_router.automation, "press") as press:
+        with patch.object(action_router.youtube_site, "fullscreen") as fullscreen:
+            fullscreen.return_value = {
+                "success": True,
+                "message": "Entered YouTube fullscreen.",
+                "site": "youtube",
+            }
+
             result = action_router.route_action("fullscreen_media", "")
 
-        press.assert_called_once_with("f")
+        fullscreen.assert_called_once_with()
         self.assertTrue(result["success"])
         self.assertEqual(result["app"], "youtube")
 

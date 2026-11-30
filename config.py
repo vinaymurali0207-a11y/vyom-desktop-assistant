@@ -23,7 +23,7 @@ def _env_int(name, default):
 
         return int(value)
 
-    except Exception:
+    except (TypeError, ValueError):
 
         print(
             f"Invalid integer for {name}: {value}. "

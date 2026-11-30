@@ -10,9 +10,12 @@ session_memory = {
 
     "last_search": "",
     "last_url": "",
+    "last_page_title": "",
     "current_url": "",
+    "current_page_title": "",
     "current_browser": "",
     "current_tab": "",
+    "current_site": "",
 
     # -------------------------
     # Desktop
@@ -44,7 +47,19 @@ session_memory = {
     # -------------------------
 
     "current_song": "",
-    "current_video": ""
+    "current_video": "",
+    "last_song": "",
+    "last_video": "",
+    "last_chat_site": "",
+    "last_repository": "",
+
+    # -------------------------
+    # Conversational Intelligence
+    # -------------------------
+
+    "pending_query": "",
+    "pending_conf_query": "",
+    "action_confirmed": False,
 }
 
 
