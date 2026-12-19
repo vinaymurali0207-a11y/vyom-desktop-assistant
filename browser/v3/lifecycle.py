@@ -246,14 +246,15 @@ class Exclusion:
 
         if not wait:
             raise BrowserBusyError("Browser exclusion is held or has queued waiters")
-        if timeout is None:
-            raise ValueError("timeout is required when wait=True")
-        timeout = Deadline._finite_non_negative(timeout, "timeout")
+        if timeout is not None:
+            timeout = Deadline._finite_non_negative(timeout, "timeout")
 
         future = loop.create_future()
         waiter = _Waiter(owner_id=owner_id, future=future, sequence=self._sequence + 1)
         self._waiters.append(waiter)
         try:
+            if timeout is None:
+                return await future
             return await bounded(future, timeout)
         except asyncio.CancelledError:
             self._remove_waiter(waiter)
@@ -335,6 +336,18 @@ class Exclusion:
         return sum(1 for waiter in self._waiters if not waiter.future.done())
 
 
+def _consume_detached_task(task: asyncio.Future) -> None:
+    """Retrieve a detached task exception to avoid an unobserved-task warning."""
+    if task.cancelled():
+        return
+    try:
+        error = task.exception()
+    except BaseException:
+        return
+    if error is not None:
+        _logger.warning("bounded_child_finished_after_caller_exit: %r", error)
+
+
 async def bounded(
     awaitable: Awaitable[Any],
     timeout: float,
@@ -361,6 +374,8 @@ async def bounded(
                 pass
             else:
                 _logger.warning("bounded_discarded_result")
+        elif not task.done():
+            task.add_done_callback(_consume_detached_task)
         raise
 
     if task in done:
@@ -370,6 +385,8 @@ async def bounded(
     done, _ = await asyncio.wait({task}, timeout=cancel_grace)
     if task in done and not task.cancelled():
         return task.result()
+    if not task.done():
+        task.add_done_callback(_consume_detached_task)
     raise TimeoutError("Bounded wait expired")
 
 
@@ -396,7 +413,12 @@ async def run_public_call(awaitable: Awaitable[Any]) -> Any:
     try:
         return await child
     except asyncio.CancelledError as exc:
-        if child.cancelled() and parent is not None and parent.cancelling() == 0:
+        if (
+            child.cancelled()
+            and child.cancelling() > 0
+            and parent is not None
+            and parent.cancelling() == 0
+        ):
             raise BrowserShutdownIncompleteError(
                 "cancelled by shutdown"
             ) from exc
@@ -514,12 +536,12 @@ class StatusSnapshot:
 
     @staticmethod
     def _detach(value: Any, path: str = "snapshot") -> Any:
+        if isinstance(value, Enum):
+            return StatusSnapshot._detach(value.value, path)
         if value is None or isinstance(value, (str, bool, int, float)):
             if isinstance(value, float) and not math.isfinite(value):
                 raise ValueError(f"{path} contains a non-finite number")
             return value
-        if isinstance(value, Enum):
-            return StatusSnapshot._detach(value.value, path)
         if isinstance(value, datetime):
             return value.isoformat()
         if isinstance(value, dict):
@@ -559,4 +581,84 @@ class StatusSnapshot:
         with self._lock:
             value = self._data.get("captured_at")
             return value if isinstance(value, str) else None
+
+
+
+
+class BrowserTimeouts:
+    """Revision 6d timeout derivation for lifecycle and operation entry points."""
+
+    _NAVIGATION_ACTIONS = {
+        "navigate", "go_back", "go_forward", "refresh_page", "reload", "open_new_tab"
+    }
+    _WAIT_ACTIONS = {"wait_page", "page_wait_for_load_state"}
+    _CLICK_TYPE_ACTIONS = {
+        "click", "type_text", "press_key", "wait_locator", "count_locator",
+        "get_attribute", "get_text", "inner_html", "query_selector_all",
+        "execute_javascript", "page_content", "screenshot", "close_tab",
+        "switch_tab", "minimize_window", "restore_window",
+    }
+
+    @staticmethod
+    def _config(config=None):
+        if config is not None:
+            return config
+        from browser.v3.config import default_config
+        return default_config
+
+    @classmethod
+    def _effective_lock_wait(cls, config) -> float:
+        return float(config.lock_wait_cap) if config.exclusion_waiting else 0.0
+
+    @classmethod
+    def for_verb(cls, action: str, kwargs=None, *, config=None) -> float:
+        """Return D_req(action) = lock wait + D_op(action) + cleanup reserve.
+
+        The current 23-verb surface is grouped into the three timeout families
+        in Revision 6d §10. Unknown verbs fail closed instead of receiving an
+        arbitrary request deadline.
+        """
+        if not isinstance(action, str) or not action:
+            raise ValueError("action must be a non-empty string")
+        cfg = cls._config(config)
+        action = action.strip().lower()
+        if action in cls._NAVIGATION_ACTIONS:
+            operation_budget = float(cfg.navigate_operation_timeout)
+        elif action in cls._WAIT_ACTIONS:
+            operation_budget = float(cfg.load_state_operation_timeout)
+        elif action in cls._CLICK_TYPE_ACTIONS:
+            operation_budget = float(cfg.click_type_operation_timeout)
+        else:
+            raise ValueError(f"No Revision 6d timeout mapping for browser action: {action}")
+        return cls._effective_lock_wait(cfg) + operation_budget + float(cfg.cleanup_reserve)
+
+    @classmethod
+    def for_init(cls, *, config=None) -> float:
+        """Return D_init_req = lock wait + init work + C_init."""
+        cfg = cls._config(config)
+        init_cleanup = float(cfg.driver_stop_wait) + float(cfg.release_step_timeout)
+        return cls._effective_lock_wait(cfg) + float(cfg.init_operation_timeout) + init_cleanup
+
+    @classmethod
+    def attempt_for_verb(cls, action: str, *, config=None) -> float:
+        """Return A_v: per-attempt action timeout from Revision 6d §10."""
+        cfg = cls._config(config)
+        action = action.strip().lower()
+        if action in cls._NAVIGATION_ACTIONS:
+            return 35.0
+        if action in cls._WAIT_ACTIONS:
+            return 20.0
+        if action in cls._CLICK_TYPE_ACTIONS:
+            return 15.0
+        raise ValueError(f"No Revision 6d attempt timeout mapping for browser action: {action}")
+
+    @classmethod
+    def proxy_for_verb(cls, action: str, kwargs=None, *, config=None) -> float:
+        cfg = cls._config(config)
+        return cls.for_verb(action, kwargs, config=cfg) + float(cfg.proxy_margin)
+
+    @classmethod
+    def proxy_for_init(cls, *, config=None) -> float:
+        cfg = cls._config(config)
+        return cls.for_init(config=cfg) + float(cfg.proxy_margin)
 
