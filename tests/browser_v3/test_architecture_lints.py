@@ -189,7 +189,9 @@ class TestS0ArchitectureLints(unittest.TestCase):
 
                 protected_try = body[index + 1]
                 finalizer_calls = [
-                    node for node in ast.walk(protected_try.finalbody)
+                    node
+                    for statement in protected_try.finalbody
+                    for node in ast.walk(statement)
                     if isinstance(node, ast.Call) and _call_attr(node) == "_finalize"
                 ]
                 self.assertTrue(finalizer_calls, f"{fn.name}: outer finally must call _finalize")
@@ -200,7 +202,9 @@ class TestS0ArchitectureLints(unittest.TestCase):
                         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
                     )
                 loaded_names = {
-                    node.id for node in ast.walk(protected_try.finalbody)
+                    node.id
+                    for statement in protected_try.finalbody
+                    for node in ast.walk(statement)
                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
                 }
                 self.assertLessEqual(
