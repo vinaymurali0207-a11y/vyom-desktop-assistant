@@ -1290,8 +1290,10 @@ class BrowserManager:
                     "runtime_state": "AUTOMATION_READY",
                 }
             )
-            self._current_url = self._attachment_diagnostics.get("page_url", "")
-            self._current_title = self._attachment_diagnostics.get("page_title", "")
+            self._set_current_page_metadata(
+                self._attachment_diagnostics.get("page_url", ""),
+                self._attachment_diagnostics.get("page_title", ""),
+            )
             self._logger.log(
                 ActionType.LAUNCH,
                 "Attached to existing Chrome",
@@ -1867,6 +1869,7 @@ class BrowserManager:
             success=error is None,
             error=str(error) if error else None,
         )
+        self._publish_status_snapshot()
     
     # =========================================
     # HEALTH CHECKS
@@ -2013,8 +2016,8 @@ class BrowserManager:
                 raise NavigationTimeoutError(
                     f"Stage: navigate\nNavigation completed without a usable URL for {url}."
                 )
-            self._current_url = actual_url
-            self._current_title = await self._page.title()
+            page_title = await self._page.title()
+            self._set_current_page_metadata(actual_url, page_title)
             
             duration_ms = (time.time() - start_time) * 1000
             self._metrics.record_navigation(True, duration_ms)
@@ -2103,7 +2106,7 @@ class BrowserManager:
             return False
         try:
             await self._page.go_back()
-            self._current_url = self._page.url
+            self._set_current_page_metadata(self._page.url)
             return True
         except Exception:
             return False
@@ -2693,8 +2696,8 @@ class BrowserManager:
                         wait_until=self._config.wait_until,
                         timeout=self._config.navigation_timeout * 1000,
                     )
-                    self._current_url = self._page.url
-                    self._current_title = await self._page.title()
+                    page_title = await self._page.title()
+                    self._set_current_page_metadata(self._page.url, page_title)
                 await self._validate_runtime(
                     stage="page recovery",
                     require_non_blank=bool(self._current_url),
