@@ -28,6 +28,7 @@ from browser.v3.selectors import SelectorBuilder, Selector, SelectorType
 from browser.v3.lifecycle import (
     BrowserTimeouts,
     Deadline,
+    DriverExit,
     Exclusion,
     ExclusionState,
     ReleaseOutcome,
@@ -269,6 +270,11 @@ class BrowserManager:
         """Idempotently release confirmed ownership and unregister a clean entry."""
         if entry.finalized:
             return "UNCERTAIN" if entry.uncertain else "CLEAN"
+        if entry.uncertain:
+            entry.phase = "DONE_UNCERTAIN"
+            self._recompute_quiescence()
+            self._publish_status_snapshot()
+            return "UNCERTAIN"
 
         try:
             children_done = all(child.done() for child in tuple(entry.children))
@@ -402,7 +408,7 @@ class BrowserManager:
         self._last_report = report
         if (
             generation is not None
-            and self._shutdown_task is None
+            and (self._shutdown_task is None or self._shutdown_task.done())
             and not self._phase_a_active
         ):
             try:
@@ -781,20 +787,12 @@ class BrowserManager:
             self._current_site = value
             self._status_snapshot.update({"current_site": value})
 
-    def _run_live_reader(self, action: str, reader: Callable[[], Any]):
+    async def _run_live_reader(self, action: str, reader: Callable[[], Any]):
         """Internal wrapper called only after the public reader checks context."""
         deadline = Deadline.start(
             float(self._config.health_check_timeout) + float(self._config.recovery_timeout)
         )
         entry = self._register_entry("maintenance", action)
-        return self._run_live_reader_registered(entry, deadline, reader)
-
-    async def _run_live_reader_registered(
-        self,
-        entry: _WorkEntry,
-        deadline: Deadline,
-        reader: Callable[[], Any],
-    ):
         try:
             await self._acquire_entry(entry, deadline)
             result = reader()
