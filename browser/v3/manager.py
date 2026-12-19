@@ -25,8 +25,30 @@ from browser.v3.health_monitor import BrowserHealthMonitor
 from browser.v3.queue import BrowserQueue
 from browser.v3.recovery_manager import BrowserRecoveryManager
 from browser.v3.selectors import SelectorBuilder, Selector, SelectorType
+from browser.v3.lifecycle import (
+    BrowserTimeouts,
+    Deadline,
+    Exclusion,
+    ExclusionState,
+    ReleaseOutcome,
+    ReleaseResult,
+    ResourceSnapshot,
+    ShutdownGeneration,
+    ShutdownReport,
+    SnapshotReleaseState,
+    StatusSnapshot,
+    _WorkEntry,
+    bounded,
+    public_call_marker_matches_current_task,
+)
 from browser.v3.exceptions import (
     BrowserLaunchError,
+    BrowserBusyError,
+    BrowserReentrancyError,
+    BrowserRestartRequiredError,
+    BrowserShutdownIncompleteError,
+    OperationTimeoutError,
+    QueueTimeoutError,
     BrowserClosedError,
     NavigationTimeoutError,
     SelectorMissingError,
@@ -64,7 +86,45 @@ class BrowserManager:
         """
         self._config = config or default_config
         self._lock = Lock()
-        
+
+        # Revision 6d lifecycle coordinator state. The owner loop is bound by
+        # the first async public entry, never by synchronous status readers.
+        self._owner_loop = None
+        self._work_tasks: Dict[str, _WorkEntry] = {}
+        self._closing = False
+        self._ownership_uncertain = False
+        self._uncertain_owners = 0
+        self._anonymous_poisons = set()
+        self._phase_a_active = False
+        self._shutdown_generation: Optional[ShutdownGeneration] = None
+        self._shutdown_task: Optional[asyncio.Task] = None
+        self._shutdown_done: Optional[asyncio.Future] = None
+        self._shutdown_generation_counter = 0
+        self._last_report: Optional[ShutdownReport] = None
+        self._quarantine: List[ResourceSnapshot] = []
+        self._exclusion = Exclusion(on_uncertain=self._handle_exclusion_uncertain)
+        self._quiesced = asyncio.Event()
+        self._coord_wake = asyncio.Event()
+
+        # Thread-safe detached status cache. Only plain metadata may cross
+        # from the owner loop to synchronous callers.
+        self._status_lock = Lock()
+        self._status_snapshot = StatusSnapshot({
+            "state": BrowserState.NOT_INITIALIZED.value,
+            "current_url": "",
+            "current_title": "",
+            "current_site": "",
+            "attachment": {},
+            "health": {},
+            "queue": {},
+            "metrics": {},
+            "session": None,
+            "logs": [],
+            "pages": [],
+            "tabs": [],
+            "shutdown_report": None,
+        })
+
         # Thread and Loop tracking
         try:
             self._loop = asyncio.get_running_loop()
@@ -101,7 +161,8 @@ class BrowserManager:
             launch_timeout=min(float(self._config.launch_timeout), 15.0)
         )
         self._last_window_result: Optional[ChromeWindowResult] = None
-        
+        self._pages: Dict[str, Any] = {}
+
         # Session
         self._session: Optional[BrowserSession] = None
         self._session_id = str(uuid.uuid4())
@@ -117,8 +178,632 @@ class BrowserManager:
         self._current_title = ""
         self._current_site = ""
         self._runtime_banner_printed = False
+        self._publish_status_snapshot()
         self._print_runtime_banner()
-    
+
+    # =========================================
+    # REVISION 6D S2.1 LIFECYCLE PRIMITIVES
+    # =========================================
+
+    def _assert_call_context(self, registers: bool) -> None:
+        """Bind/check the immutable owner loop before touching asyncio state."""
+        loop = asyncio.get_running_loop()
+        if self._owner_loop is None:
+            self._owner_loop = loop
+        elif loop is not self._owner_loop:
+            raise BrowserReentrancyError("wrong event loop")
+
+        task = asyncio.current_task()
+        if task is None:
+            raise BrowserReentrancyError("browser calls require an asyncio task")
+        if any(entry.task is task for entry in self._work_tasks.values()):
+            raise BrowserReentrancyError("task already owns a registered browser call")
+        if registers and not public_call_marker_matches_current_task():
+            raise BrowserReentrancyError(
+                "public call must run in a dedicated task; use run_public_call()"
+            )
+
+    def _assert_not_registered_or_holding_exclusion(self) -> None:
+        task = asyncio.current_task()
+        if task is not None and any(
+            entry.task is task for entry in self._work_tasks.values()
+        ):
+            raise BrowserReentrancyError(
+                "shutdown/join cannot run from a registered browser call"
+            )
+        owner = self._exclusion.owner()
+        if owner is not None and owner.owner_id is task:
+            raise BrowserReentrancyError(
+                "shutdown/join cannot run while holding the browser exclusion"
+            )
+
+    def _register_entry(self, kind: str, action: str) -> _WorkEntry:
+        """Register the current dedicated task as the sole owner entry."""
+        task = asyncio.current_task()
+        if task is None or not public_call_marker_matches_current_task():
+            raise BrowserReentrancyError(
+                "public call must run in a dedicated task; use run_public_call()"
+            )
+        if any(entry.task is task for entry in self._work_tasks.values()):
+            raise BrowserReentrancyError("task already owns a browser entry")
+        if self._ownership_uncertain:
+            raise BrowserRestartRequiredError(
+                "Vyom must be restarted: browser ownership is uncertain"
+            )
+        if self._closing:
+            raise HealthCheckFailed("shutting down")
+
+        entry = _WorkEntry(
+            entry_id=str(uuid.uuid4()),
+            task=task,
+            kind=kind,
+            action=action,
+        )
+        self._work_tasks[entry.entry_id] = entry
+        self._recompute_quiescence()
+        return entry
+
+    async def _acquire_entry(
+        self,
+        entry: _WorkEntry,
+        deadline: Deadline,
+    ) -> None:
+        """Acquire the single exclusion and record ownership on the entry."""
+        entry.phase = "EXCLUSION_WAIT"
+        entry.excl_state = ExclusionState.WAITING
+        wait = bool(self._config.exclusion_waiting)
+        timeout = (
+            deadline.sub(self._config.lock_wait_cap, stage="exclusion", minimum=0.0)
+            if wait else 0.0
+        )
+        token = await self._exclusion.acquire(
+            entry.entry_id,
+            wait=wait,
+            timeout=timeout,
+        )
+        entry.token = token
+        entry.excl_state = ExclusionState.HELD
+        entry.phase = "HELD"
+
+    def _finalize(self, entry: _WorkEntry) -> str:
+        """Idempotently release confirmed ownership and unregister a clean entry."""
+        if entry.finalized:
+            return "UNCERTAIN" if entry.uncertain else "CLEAN"
+
+        try:
+            children_done = all(child.done() for child in tuple(entry.children))
+        except BaseException as error:
+            children_done = False
+            self._poison(
+                "child_not_done_at_finalize", entry, f"child status failed: {error!r}"
+            )
+
+        if not children_done:
+            self._poison("child_not_done_at_finalize", entry)
+            entry.phase = "DONE_UNCERTAIN"
+            self._publish_status_snapshot()
+            return "UNCERTAIN"
+
+        if entry.excl_state is ExclusionState.HELD and entry.token is not None:
+            try:
+                release = self._exclusion.release(entry.token)
+            except BaseException as error:
+                self._poison("lock_ownership_uncertain", entry, repr(error))
+                entry.phase = "DONE_UNCERTAIN"
+                self._publish_status_snapshot()
+                return "UNCERTAIN"
+            if release not in {
+                ReleaseOutcome.CONFIRMED,
+                ReleaseOutcome.CONFIRMED_NOT_HELD,
+            }:
+                self._poison("lock_ownership_uncertain", entry, str(release))
+                entry.phase = "DONE_UNCERTAIN"
+                self._publish_status_snapshot()
+                return "UNCERTAIN"
+            entry.excl_state = ExclusionState.NOT_HELD
+            entry.token = None
+
+        try:
+            if self._work_tasks.get(entry.entry_id) is entry:
+                self._work_tasks.pop(entry.entry_id)
+            elif entry.entry_id in self._work_tasks:
+                raise RuntimeError("registry entry identity changed during finalization")
+        except BaseException as error:
+            self._poison("registry_uncertain", entry, repr(error))
+            entry.phase = "DONE_UNCERTAIN"
+            self._publish_status_snapshot()
+            return "UNCERTAIN"
+
+        entry.finalized = True
+        entry.phase = "DONE"
+        self._recompute_quiescence()
+        self._publish_status_snapshot()
+        return "CLEAN"
+
+    def _set_reason(self, report: ShutdownReport, reason: str) -> None:
+        restart_reasons = {
+            "driver_exit_unverified_restart_required",
+            "owned_release_failed_restart_required",
+            "lock_ownership_uncertain",
+            "child_not_done_at_finalize",
+            "registry_uncertain",
+            "lock_not_acquirable",
+            "coordinator_failed",
+            "coordinator_cancelled",
+            "coordinator_finish_failed_restart_required",
+        }
+        report.add_reason(reason, restart_required=reason in restart_reasons)
+
+    def _handle_exclusion_uncertain(self, reason: str) -> None:
+        self._poison("lock_ownership_uncertain", detail=reason)
+
+    def _poison(
+        self,
+        reason: str,
+        entry: Optional[_WorkEntry] = None,
+        detail: Optional[str] = None,
+    ) -> None:
+        """Fail closed on uncertain ownership; this method never propagates."""
+        self._closing = True
+        if entry is not None:
+            if not entry.uncertain:
+                entry.uncertain = True
+                self._uncertain_owners += 1
+            if detail:
+                entry.action = entry.action
+        elif reason not in self._anonymous_poisons:
+            self._anonymous_poisons.add(reason)
+            self._uncertain_owners += 1
+
+        generation = self._shutdown_generation
+        report = (
+            generation.report if generation is not None
+            else self._last_report
+        )
+        if report is None:
+            report = ShutdownReport(
+                epoch=getattr(self, "_epoch", 0),
+                generation=self._shutdown_generation_counter,
+            )
+        try:
+            self._set_reason(report, reason)
+            if detail:
+                report.warnings.append(str(detail))
+            report.uncertain_owners = self._uncertain_owners
+        except BaseException:
+            report.complete = False
+            report.in_progress = False
+            report.restart_required = True
+            report.reason = "coordinator_finish_failed_restart_required"
+
+        try:
+            self._state_manager.try_set_state(
+                BrowserState.SHUTDOWN,
+                allowed_from={
+                    BrowserState.NOT_INITIALIZED,
+                    BrowserState.STARTING,
+                    BrowserState.READY,
+                    BrowserState.BUSY,
+                    BrowserState.RECOVERING,
+                    BrowserState.FAILED,
+                },
+                reason=f"Poisoned: {reason}",
+            )
+        except BaseException:
+            pass
+        try:
+            self._exclusion.mark_poisoned()
+        except BaseException:
+            pass
+        try:
+            self._recompute_quiescence()
+        except BaseException:
+            pass
+        self._last_report = report
+        if (
+            generation is not None
+            and self._shutdown_task is None
+            and not self._phase_a_active
+        ):
+            try:
+                self._complete_shutdown_future(generation, report)
+            except BaseException:
+                self._force_complete_restart_required(generation)
+
+    def _recompute_quiescence(self) -> None:
+        """The only method allowed to set/clear _quiesced and set _coord_wake."""
+        if self._closing and not self._work_tasks and self._uncertain_owners == 0:
+            self._quiesced.set()
+        else:
+            self._quiesced.clear()
+        self._coord_wake.set()
+
+    def _publish_progress(self, generation: ShutdownGeneration) -> None:
+        if generation.report.restart_required:
+            return
+        reason = (
+            "owner_cleanup_in_progress"
+            if self._work_tasks
+            else "operation_not_stopped"
+        )
+        self._set_reason(generation.report, reason)
+        generation.report.uncertain_owners = self._uncertain_owners
+        self._last_report = generation.report
+
+    async def _coordinator_wait(self) -> None:
+        """Coordinator wait helper; the only place allowed to clear _coord_wake."""
+        self._coord_wake.clear()
+        try:
+            await bounded(self._coord_wake.wait(), self._config.recancel_interval)
+        except TimeoutError:
+            return
+
+    async def _await_quiescence(self, generation: ShutdownGeneration) -> None:
+        """Wait for every owner to finalize; no re-cancel loop is enabled in S2.1."""
+        while True:
+            self._recompute_quiescence()
+            if self._uncertain_owners > 0 or self._quiesced.is_set():
+                return
+            self._publish_progress(generation)
+            await self._coordinator_wait()
+
+    def _complete_shutdown_future(
+        self,
+        generation: ShutdownGeneration,
+        report: ShutdownReport,
+    ) -> None:
+        """Complete the generation-owned future once, without cancelling joiners."""
+        if not generation.future.done():
+            generation.future.set_result(report)
+        self._last_report = report
+
+    def _quarantine_snapshot(
+        self,
+        generation: ShutdownGeneration,
+        snapshot: Optional[ResourceSnapshot],
+    ) -> None:
+        if snapshot is None or generation.snapshot_release_state is SnapshotReleaseState.CONFIRMED:
+            return
+        if generation.snapshot is not snapshot:
+            generation.snapshot = snapshot
+        if not any(item is snapshot for item in self._quarantine):
+            self._quarantine.append(snapshot)
+
+    def _detach_resources_locked(self) -> ResourceSnapshot:
+        """Synchronously detach the Playwright object graph while exclusion is held."""
+        snapshot = ResourceSnapshot(
+            playwright=self._playwright,
+            browser=self._browser,
+            context=self._context,
+            page=self._page,
+            owned=bool(self._browser_owned),
+        )
+        self._playwright = None
+        self._browser = None
+        self._context = None
+        self._page = None
+        self._pages = {}
+        self._browser_owned = False
+        self._external_connection = False
+        self._existing_connection = None
+        self._attachment_diagnostics = {}
+        self._publish_status_snapshot()
+        return snapshot
+
+    async def _release_snapshot(self, snapshot: ResourceSnapshot) -> ReleaseResult:
+        """S2.1 legacy release body; S3 replaces its exit-evidence policy."""
+        driver_exit = DriverExit.NOT_APPLICABLE
+        if not snapshot.owned:
+            # Existing Chrome is user-owned: stop only the Playwright transport.
+            # Never close its page, context, browser, or OS process.
+            if snapshot.playwright is not None:
+                await snapshot.playwright.stop()
+                driver_exit = DriverExit.VERIFIED_BY_STOP
+        else:
+            if snapshot.page is not None and not snapshot.page.is_closed():
+                await snapshot.page.close()
+            if snapshot.context is not None and not snapshot.context.is_closed():
+                await snapshot.context.close()
+            if snapshot.browser is not None and not snapshot.browser.is_closed():
+                await snapshot.browser.close()
+            if snapshot.playwright is not None:
+                await snapshot.playwright.stop()
+                driver_exit = DriverExit.VERIFIED_BY_STOP
+            if self._session is not None:
+                self._session.delete()
+                self._session = None
+        return ReleaseResult(complete=True, driver_exit=driver_exit)
+
+    def _coordinator_finish(
+        self,
+        generation: ShutdownGeneration,
+        token,
+        snapshot: Optional[ResourceSnapshot],
+        outcome: Optional[ReleaseResult],
+        failure: Optional[str],
+    ) -> ShutdownReport:
+        """Synchronous, idempotent Phase C. Never releases a token twice."""
+        if generation.finish_started:
+            return generation.report
+        generation.finish_started = True
+
+        token_released = token is None
+        if token is not None and not generation.token_release_attempted:
+            generation.token_release_attempted = True
+            release = self._exclusion.release(token)
+            token_released = release in {
+                ReleaseOutcome.CONFIRMED,
+                ReleaseOutcome.CONFIRMED_NOT_HELD,
+            }
+            if not token_released:
+                self._poison("lock_ownership_uncertain", detail=str(release))
+
+        if failure:
+            self._poison(failure, detail=failure)
+        self._quarantine_snapshot(generation, snapshot)
+
+        can_complete = (
+            token_released
+            and outcome is not None
+            and outcome.complete
+            and not self._ownership_uncertain
+            and not generation.report.restart_required
+        )
+        if can_complete:
+            transitioned = self._state_manager.try_set_state(
+                BrowserState.NOT_INITIALIZED,
+                allowed_from={BrowserState.SHUTDOWN},
+                reason="Shutdown complete",
+            )
+            if not transitioned:
+                raise RuntimeError("SHUTDOWN -> NOT_INITIALIZED transition was rejected")
+            self._closing = False
+            self._recompute_quiescence()
+            generation.report.complete = True
+            generation.report.in_progress = False
+            generation.report.restart_required = False
+            generation.report.restart_advised = False
+            generation.report.reason = None
+            generation.report.uncertain_owners = 0
+            generation.report.driver_exit = outcome.driver_exit
+        else:
+            if not generation.report.restart_required:
+                reason = (
+                    "owned_release_failed_restart_required"
+                    if snapshot is not None and snapshot.owned
+                    else "driver_exit_unverified_restart_required"
+                    if snapshot is not None
+                    else "coordinator_failed"
+                )
+                self._set_reason(generation.report, reason)
+            generation.report.complete = False
+            generation.report.in_progress = False
+            generation.report.uncertain_owners = self._uncertain_owners
+            if outcome is not None:
+                generation.report.driver_exit = outcome.driver_exit
+
+        self._last_report = generation.report
+        self._publish_status_snapshot()
+        self._complete_shutdown_future(generation, generation.report)
+        return generation.report
+
+    def _emergency_coordinator_finish(
+        self,
+        generation: ShutdownGeneration,
+        snapshot: Optional[ResourceSnapshot],
+        error: BaseException,
+    ) -> None:
+        """Minimal N-13 emergency path; deliberately avoids ordinary helpers."""
+        self._closing = True
+        self._ownership_uncertain = True
+        self._quarantine_snapshot(generation, snapshot)
+        report = generation.report
+        report.complete = False
+        report.in_progress = False
+        report.restart_required = True
+        report.restart_advised = False
+        report.reason = "coordinator_finish_failed_restart_required"
+        report.warnings.append(repr(error))
+        try:
+            self._exclusion.mark_poisoned()
+        except BaseException as poison_error:
+            report.warnings.append(repr(poison_error))
+        try:
+            self._state_manager.try_set_state(
+                BrowserState.SHUTDOWN,
+                allowed_from={
+                    BrowserState.NOT_INITIALIZED,
+                    BrowserState.STARTING,
+                    BrowserState.READY,
+                    BrowserState.BUSY,
+                    BrowserState.RECOVERING,
+                    BrowserState.FAILED,
+                },
+                reason="Emergency shutdown poison",
+            )
+        except BaseException as state_error:
+            report.warnings.append(repr(state_error))
+        self._last_report = report
+        if not generation.future.done():
+            generation.future.set_result(report)
+
+    def _force_complete_restart_required(
+        self,
+        generation: ShutdownGeneration,
+    ) -> None:
+        """Last-resort primitive: only plain fields and the pre-created Future."""
+        self._closing = True
+        self._ownership_uncertain = True
+        report = generation.report
+        report.complete = False
+        report.in_progress = False
+        report.restart_required = True
+        report.restart_advised = False
+        report.reason = "coordinator_finish_failed_restart_required"
+        self._last_report = report
+        if not generation.future.done():
+            generation.future.set_result(report)
+
+    async def _coordinator(self, generation: ShutdownGeneration) -> None:
+        token = None
+        snapshot = None
+        outcome = None
+        failure = None
+        try:
+            await self._await_quiescence(generation)
+            if not self._ownership_uncertain:
+                token = await self._exclusion.acquire(
+                    f"coordinator:{generation.generation}",
+                    wait=True,
+                    timeout=self._config.phase_b_acquire_timeout,
+                )
+                snapshot = self._detach_resources_locked()
+                generation.snapshot = snapshot
+                generation.snapshot_release_state = SnapshotReleaseState.UNKNOWN
+                outcome = await self._release_snapshot(snapshot)
+                if isinstance(outcome, ReleaseResult) and outcome.complete:
+                    generation.snapshot_release_state = SnapshotReleaseState.CONFIRMED
+        except QueueTimeoutError:
+            self._poison("lock_not_acquirable")
+        except asyncio.CancelledError:
+            failure = "coordinator_cancelled"
+            raise
+        except BaseException as error:
+            failure = "coordinator_failed"
+            generation.report.warnings.append(repr(error))
+        finally:
+            try:
+                self._coordinator_finish(
+                    generation, token, snapshot, outcome, failure
+                )
+            except BaseException as finish_error:
+                try:
+                    self._emergency_coordinator_finish(
+                        generation, snapshot, finish_error
+                    )
+                except BaseException as emergency_error:
+                    generation.emergency_detail = repr(emergency_error)
+            finally:
+                if not generation.future.done():
+                    self._force_complete_restart_required(generation)
+
+    async def _join_shutdown(self, deadline: Deadline) -> Optional[ShutdownReport]:
+        """Join the current generation without holding the exclusion or an entry."""
+        self._assert_call_context(registers=False)
+        self._assert_not_registered_or_holding_exclusion()
+        generation = self._shutdown_generation
+        if generation is None:
+            return self._last_report
+        if self._shutdown_task is None or self._shutdown_task.done():
+            return self._last_report
+        try:
+            timeout = deadline.sub(
+                self._config.shutdown_wait_cap,
+                stage="shutdown join",
+                minimum=0.0,
+            )
+            return await bounded(asyncio.shield(generation.future), timeout)
+        except TimeoutError:
+            return self._last_report
+
+    def _publish_status_snapshot(self) -> int:
+        """Publish a complete plain-data snapshot from the owner-loop boundary."""
+        state = self._state_manager.get_state().value
+        try:
+            health = self._health_monitor.get_health_summary()
+        except Exception:
+            health = {}
+        try:
+            queue = self._queue.get_statistics()
+        except Exception:
+            queue = {}
+        try:
+            metrics = self._metrics.get_all_metrics()
+        except Exception:
+            metrics = {}
+        try:
+            session = self._session.to_dict() if self._session and hasattr(self._session, "to_dict") else None
+        except Exception:
+            session = None
+        try:
+            logs = [entry.to_dict() for entry in self._logger.get_recent(100)]
+        except Exception:
+            logs = []
+        page_items = []
+        raw_pages = getattr(self, "_pages", None) or {}
+        if isinstance(raw_pages, dict):
+            page_items = list(raw_pages.items())
+        if not page_items and self._page is not None:
+            page_items = [("current", self._page)]
+        pages = []
+        for page_id, page in page_items:
+            try:
+                closed = bool(page.is_closed())
+                url = str(page.url or "")
+            except Exception:
+                closed = True
+                url = ""
+            pages.append({
+                "tab_id": str(page_id),
+                "url": url,
+                "title": self._current_title if page is self._page else "",
+                "is_active": page is self._page,
+                "is_closed": closed,
+            })
+        candidate = {
+            "state": state,
+            "attachment": dict(self._attachment_diagnostics),
+            "health": health,
+            "queue": queue,
+            "metrics": metrics,
+            "session": session,
+            "logs": logs,
+            "pages": pages,
+            "tabs": pages,
+            "shutdown_report": self._last_report.to_dict() if self._last_report else None,
+        }
+        with self._status_lock:
+            candidate["current_url"] = self._current_url
+            candidate["current_title"] = self._current_title
+            candidate["current_site"] = self._current_site
+            return self._status_snapshot.publish(candidate)
+
+    def _set_current_page_metadata(self, url: str, title: Optional[str] = None) -> None:
+        with self._status_lock:
+            self._current_url = str(url or "")
+            if title is not None:
+                self._current_title = str(title or "")
+        self._publish_status_snapshot()
+
+    def _set_current_site(self, site: str) -> None:
+        value = str(site or "")
+        with self._status_lock:
+            self._current_site = value
+            self._status_snapshot.update({"current_site": value})
+
+    def _run_live_reader(self, action: str, reader: Callable[[], Any]):
+        """Internal wrapper called only after the public reader checks context."""
+        deadline = Deadline.start(
+            float(self._config.health_check_timeout) + float(self._config.recovery_timeout)
+        )
+        entry = self._register_entry("maintenance", action)
+        return self._run_live_reader_registered(entry, deadline, reader)
+
+    async def _run_live_reader_registered(
+        self,
+        entry: _WorkEntry,
+        deadline: Deadline,
+        reader: Callable[[], Any],
+    ):
+        try:
+            await self._acquire_entry(entry, deadline)
+            result = reader()
+            if asyncio.iscoroutine(result):
+                return await result
+            return result
+        finally:
+            self._finalize(entry)
+
     def _setup_recovery_callbacks(self):
         """Setup recovery manager callbacks."""
         self._recovery_manager.set_recovery_callbacks(
@@ -205,38 +890,49 @@ class BrowserManager:
         browser_name: str = "chrome",
         focus_window: bool = False,
     ) -> bool:
-        """
-        Initialize browser subsystem.
-        
-        Args:
-            browser_name: Browser to launch (chrome or edge)
-            
-        Returns:
-            True if initialization successful
-        """
+        """Register and serialize initialization; the legacy body remains until S4."""
+        self._assert_call_context(registers=True)
+        deadline = Deadline.start(BrowserTimeouts.for_init(config=self._config))
+        entry = self._register_entry("lifecycle", "initialize")
         try:
-            # Capture loop if it wasn't available during init
+            await self._acquire_entry(entry, deadline)
+            state = self._state_manager.get_state()
+            if self._closing or self._ownership_uncertain or state is BrowserState.SHUTDOWN:
+                raise BrowserShutdownIncompleteError(
+                    "Browser shutdown is in progress or requires restart"
+                )
+            if state in {BrowserState.NOT_INITIALIZED, BrowserState.FAILED}:
+                self._epoch += 1
+            result = await self._initialize_legacy(
+                browser_name=browser_name,
+                focus_window=focus_window,
+            )
+            return result
+        finally:
+            self._finalize(entry)
+
+    async def _initialize_legacy(
+        self,
+        browser_name: str = "chrome",
+        focus_window: bool = False,
+    ) -> bool:
+        """Legacy initialization body retained until the S4 candidate-commit gate."""
+        try:
             if self._loop is None:
                 self._loop = asyncio.get_running_loop()
             self._thread_id = threading.get_ident()
             self._attachment_diagnostics = {}
 
             self._state_manager.set_state(BrowserState.STARTING, "Initializing browser")
-            
-            # Initialize session
             if self._config.session_persistence:
                 persistence_dir = "browser_sessions"
                 self._session = BrowserSession(self._session_id, persistence_dir)
-            
-            # Launch browser
+
             success = await self._launch_browser(
                 browser_name,
                 focus_window=focus_window,
             )
-            
             if success:
-                # A successful transport attach is not enough.  Validate the
-                # exact browser/context/page chain before exposing readiness.
                 if not self._attachment_diagnostics:
                     self._attachment_diagnostics = await self._validate_runtime(
                         stage="initialize",
@@ -245,20 +941,29 @@ class BrowserManager:
                 self._state_manager.set_state(BrowserState.READY, "Browser initialized")
                 self._logger.log_launch(browser_name, True, 0)
                 self._print_runtime_banner()
+                self._publish_status_snapshot()
                 return True
-            else:
-                self._state_manager.set_state(BrowserState.FAILED, "Browser launch failed")
-                raise BrowserLaunchError("Browser initialization failed.")
-                
+
+            self._state_manager.set_state(BrowserState.FAILED, "Browser launch failed")
+            raise BrowserLaunchError("Browser initialization failed.")
         except BrowserLaunchError:
             if self._state_manager.get_state() == BrowserState.STARTING:
                 self._state_manager.set_state(BrowserState.FAILED, "Browser launch failed")
+            self._publish_status_snapshot()
             raise
-        except Exception as e:
-            self._state_manager.set_state(BrowserState.FAILED, f"Initialization error: {str(e)}")
-            self._logger.log(ActionType.LAUNCH, f"Initialization failed: {str(e)}", level="error")
+        except Exception as error:
+            if self._state_manager.get_state() is not BrowserState.SHUTDOWN:
+                self._state_manager.set_state(
+                    BrowserState.FAILED, f"Initialization error: {error}"
+                )
+            self._logger.log(
+                ActionType.LAUNCH,
+                f"Initialization failed: {str(error)}",
+                level="error",
+            )
+            self._publish_status_snapshot()
             raise
-    
+
     async def _launch_browser(
         self,
         browser_name: str,
@@ -987,56 +1692,100 @@ class BrowserManager:
         except Exception:
             pass
     
-    async def shutdown(self):
-        """Shutdown browser subsystem and cleanup resources."""
-        start_time = time.time()
-        
+    async def shutdown(self) -> bool:
+        """Run the Revision 6d Phase A/B/C single-flight shutdown coordinator."""
+        self._assert_call_context(registers=False)
+        self._assert_not_registered_or_holding_exclusion()
+        deadline = Deadline.start(float(self._config.shutdown_wait_cap))
+
+        coordinator_running = (
+            self._shutdown_task is not None and not self._shutdown_task.done()
+        )
+        restart_report = bool(
+            self._last_report is not None and self._last_report.restart_required
+        )
+        state = self._state_manager.get_state()
+        completed_condition = bool(
+            self._last_report is not None
+            and self._last_report.complete
+            and self._last_report.epoch == self._epoch
+            and state is BrowserState.NOT_INITIALIZED
+            and not self._closing
+            and not coordinator_running
+        )
+
+        if coordinator_running:
+            report = await self._join_shutdown(deadline)
+            return bool(report and report.complete)
+        if self._ownership_uncertain or restart_report:
+            return False
+        if completed_condition:
+            return True
+
+        generation = None
         try:
-            self._state_manager.set_state(BrowserState.SHUTDOWN, "Shutting down")
-            
-            # Wait for queue to empty
-            await self._queue.wait_until_empty(timeout=10)
-            
-            # External browsers are never owned by Vyom. Disconnect the
-            # Playwright transport without closing pages, contexts, or Chrome.
-            if self._external_connection:
-                await self._disconnect_external_browser()
-                
-                self._logger.log(
-                    ActionType.SHUTDOWN,
-                    "Disconnected from external browser (Chrome remains running)",
-                    details={"ownership": "EXTERNAL"},
-                )
-            else:
-                # Standard shutdown - close everything
-                # Close page
-                if self._page and not self._page.is_closed():
-                    await self._page.close()
-                
-                # Close context
-                if self._context and not self._context.is_closed():
-                    await self._context.close()
-                
-                # Close browser
-                if self._browser and not self._browser.is_closed():
-                    await self._browser.close()
-                
-                # Stop Playwright
-                if self._playwright:
-                    await self._playwright.stop()
-                
-                # Cleanup session
-                if self._session:
-                    self._session.delete()
-            
-            duration_ms = (time.time() - start_time) * 1000
-            self._logger.log_shutdown(duration_ms)
-            
-            self._state_manager.set_state(BrowserState.NOT_INITIALIZED, "Shutdown complete")
-            
-        except Exception as e:
-            self._logger.log(ActionType.SHUTDOWN, f"Shutdown error: {str(e)}", level="error")
-    
+            # Phase A: this entire block is synchronous and contains no await.
+            self._phase_a_active = True
+            self._shutdown_generation_counter += 1
+            loop = asyncio.get_running_loop()
+            report = ShutdownReport(
+                complete=False,
+                in_progress=True,
+                restart_required=False,
+                epoch=self._epoch,
+                generation=self._shutdown_generation_counter,
+                reason="owner_cleanup_in_progress",
+            )
+            generation = ShutdownGeneration(
+                generation=self._shutdown_generation_counter,
+                report=report,
+                future=loop.create_future(),
+            )
+            self._shutdown_generation = generation
+            self._shutdown_done = generation.future
+            self._last_report = report
+
+            self._state_manager.try_set_state(
+                BrowserState.SHUTDOWN,
+                allowed_from={
+                    BrowserState.NOT_INITIALIZED,
+                    BrowserState.STARTING,
+                    BrowserState.READY,
+                    BrowserState.BUSY,
+                    BrowserState.RECOVERING,
+                    BrowserState.FAILED,
+                },
+                reason="Shutting down",
+            )
+            self._closing = True
+            entries = list(self._work_tasks.values())
+            for entry in entries:
+                if entry.uncertain:
+                    continue
+                if entry.task.done():
+                    self._poison(
+                        "registry_uncertain", entry, "orphan_entry"
+                    )
+                    continue
+                entry.task.cancel()
+                entry.cancel_count += 1
+
+            self._recompute_quiescence()
+            self._shutdown_task = loop.create_task(
+                self._coordinator(generation),
+                name=f"browser-v3-shutdown-{generation.generation}",
+            )
+            self._phase_a_active = False
+        except BaseException as error:
+            self._phase_a_active = False
+            self._poison("coordinator_failed", detail=repr(error))
+            if generation is not None and not generation.future.done():
+                self._complete_shutdown_future(generation, generation.report)
+            return False
+
+        report = await self._join_shutdown(deadline)
+        return bool(report and report.complete)
+
     # =========================================
     # QUEUE EXECUTION
     # =========================================
@@ -1048,47 +1797,30 @@ class BrowserManager:
         *args,
         **kwargs
     ) -> Any:
-        """
-        Execute a browser operation through the queue.
-        
-        Args:
-            action: Description of the action
-            func: Function to execute
-            *args: Positional arguments
-            **kwargs: Keyword arguments
-            
-        Returns:
-            Result of the function
-        """
-        current_thread_id = threading.get_ident()
-        if current_thread_id != self._thread_id:
-            # We are on a different thread, must dispatch to main loop
-            if self._loop and not self._loop.is_closed():
-                future = asyncio.run_coroutine_threadsafe(
-                    self._execute_through_queue(action, func, *args, **kwargs),
-                    self._loop
-                )
-                return future.result(timeout=self._config.queue_timeout)
-            else:
-                raise RuntimeError("Cannot switch to a different thread: Event loop is missing or closed")
-
+        """Run one dedicated public verb under the single browser exclusion."""
+        self._assert_call_context(registers=True)
+        budget = BrowserTimeouts.for_verb(action, kwargs, config=self._config)
+        deadline = Deadline.start(budget)
+        entry = self._register_entry("operation", action)
         try:
-            task_id = await self._queue.enqueue(action, func, args, kwargs)
-        except Exception as error:
-            self._log_queue_event("ERROR", action, error=error)
-            raise
+            await self._acquire_entry(entry, deadline)
+            try:
+                task_id = await self._queue.enqueue(action, func, args, kwargs)
+            except Exception as error:
+                self._log_queue_event("ERROR", action, error=error)
+                raise
 
-        self._log_queue_event("ENQUEUE", action, task_id=task_id)
-        
-        # Execute immediately (simplified - in production would have background processor)
-        item = await self._queue.dequeue()
-        if item:
+            self._log_queue_event("ENQUEUE", action, task_id=task_id)
+            item = await self._queue.dequeue()
+            if item is None:
+                error = RuntimeError(f"Failed to execute queued task: {task_id}")
+                self._log_queue_event("ERROR", action, task_id=task_id, error=error)
+                raise error
+
             self._log_queue_event("EXECUTE", action, task_id=item.task_id)
             try:
-                # Health belongs to the queued operation so failures have a
-                # complete ENQUEUE -> EXECUTE -> ERROR record.
                 if action != "shutdown":
-                    await self.ensure_healthy()
+                    await self._ensure_healthy_locked()
                 if asyncio.iscoroutinefunction(item.func):
                     result = await item.func(*item.args, **item.kwargs)
                 else:
@@ -1101,19 +1833,21 @@ class BrowserManager:
                     result_type=type(result).__name__,
                 )
                 return result
-            except Exception as e:
-                self._queue.complete_task(success=False)
-                self._log_queue_event(
-                    "ERROR",
-                    action,
-                    task_id=item.task_id,
-                    error=e,
-                )
-                raise e
-        
-        error = RuntimeError(f"Failed to execute queued task: {task_id}")
-        self._log_queue_event("ERROR", action, task_id=task_id, error=error)
-        raise error
+            except BaseException as error:
+                try:
+                    self._queue.complete_task(success=False)
+                except BaseException:
+                    pass
+                if not isinstance(error, asyncio.CancelledError):
+                    self._log_queue_event(
+                        "ERROR",
+                        action,
+                        task_id=item.task_id,
+                        error=error,
+                    )
+                raise
+        finally:
+            self._finalize(entry)
 
     def _log_queue_event(self, event, action, task_id=None, result_type=None, error=None):
         """Log queue lifecycle without exposing page content or typed text."""
@@ -1141,6 +1875,19 @@ class BrowserManager:
     # =========================================
     
     async def ensure_healthy(self) -> bool:
+        """Public read-only maintenance call protected by the browser exclusion."""
+        self._assert_call_context(registers=True)
+        deadline = Deadline.start(
+            float(self._config.health_check_timeout) + float(self._config.recovery_timeout)
+        )
+        entry = self._register_entry("maintenance", "ensure_healthy")
+        try:
+            await self._acquire_entry(entry, deadline)
+            return await self._ensure_healthy_locked()
+        finally:
+            self._finalize(entry)
+
+    async def _ensure_healthy_locked(self) -> bool:
         """
         Ensure browser is healthy before operation.
         
@@ -1236,7 +1983,7 @@ class BrowserManager:
         if self._page is None:
             raise NavigationTimeoutError("Page not initialized")
         
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         
         # Check for shutdown state
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
@@ -1353,7 +2100,7 @@ class BrowserManager:
     
     async def _go_back_impl(self) -> bool:
         """Internal implementation of go_back."""
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
             return False
         try:
@@ -1372,7 +2119,7 @@ class BrowserManager:
     
     async def _go_forward_impl(self) -> bool:
         """Internal implementation of go_forward."""
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
             return False
         try:
@@ -1408,7 +2155,7 @@ class BrowserManager:
     
     async def _click_impl(self, selector: str, timeout: Optional[int] = None, index: Optional[int] = None, locator_steps=None) -> bool:
         """Internal implementation of click."""
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
             return False
         
@@ -1464,7 +2211,7 @@ class BrowserManager:
     
     async def _type_text_impl(self, selector: str, text: str, timeout: Optional[int] = None, index: Optional[int] = None, locator_steps=None) -> bool:
         """Internal implementation of type_text."""
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
             return False
         
@@ -1514,7 +2261,7 @@ class BrowserManager:
     
     async def _get_text_impl(self, selector: str, index: Optional[int] = None, locator_steps=None) -> str:
         """Internal implementation of get_text."""
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
             return ""
         
@@ -1553,7 +2300,7 @@ class BrowserManager:
     
     async def _get_attribute_impl(self, selector: str, attribute: str, index: Optional[int] = None, locator_steps=None) -> str:
         """Internal implementation of get_attribute."""
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
             return ""
         
@@ -1601,7 +2348,7 @@ class BrowserManager:
         )
 
     async def _count_locator_impl(self, selector, index=None, locator_steps=None):
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         locator = self._build_locator(selector, index=index, locator_steps=locator_steps)
         return await locator.count()
 
@@ -1616,7 +2363,7 @@ class BrowserManager:
         )
 
     async def _wait_locator_impl(self, selector, state="visible", timeout=None, locator_steps=None):
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         await self._wait_for_locator(
             selector,
             timeout or self._config.element_timeout,
@@ -1634,7 +2381,7 @@ class BrowserManager:
         )
 
     async def _locator_inner_html_impl(self, selector, locator_steps=None):
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         locator = await self._wait_for_locator(
             selector,
             self._config.element_timeout,
@@ -1667,7 +2414,7 @@ class BrowserManager:
 
     async def _press_key_impl(self, key: str, selector: Optional[str] = None, locator_steps=None) -> bool:
         """Internal implementation of press_key."""
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
             return False
         try:
@@ -1713,21 +2460,25 @@ class BrowserManager:
         )
 
     async def _take_screenshot_impl(self, path: str) -> str:
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if not self._page or self._page.is_closed():
             raise BrowserHealthError("screenshot: selected page is closed")
         await self._page.screenshot(path=path, full_page=True)
         return path
 
     async def page_is_closed(self) -> bool:
-        """Read page state on the owning event loop."""
-        return self._page is None or self._page.is_closed()
+        """Live page probe, protected as a read-only maintenance scope."""
+        self._assert_call_context(registers=True)
+        return await self._run_live_reader(
+            "page_is_closed",
+            lambda: self._page is None or self._page.is_closed(),
+        )
 
     async def page_content(self) -> str:
         return await self._execute_through_queue("page_content", self._page_content_impl)
 
     async def _page_content_impl(self) -> str:
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if not self._page or self._page.is_closed():
             return ""
         return await self._page.content()
@@ -1741,7 +2492,7 @@ class BrowserManager:
         )
 
     async def _page_wait_for_load_state_impl(self, state="load", timeout=None):
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if not self._page or self._page.is_closed():
             raise BrowserHealthError("Stage: wait_page\nNo active page is available.")
         options = {} if timeout is None else {"timeout": timeout}
@@ -1758,43 +2509,51 @@ class BrowserManager:
         )
 
     async def _query_selector_all_impl(self, selector):
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         locator = self._page.locator(selector)
         count = await locator.count()
         return [_ManagerElementProxy(self, selector, index) for index in range(count)]
 
     async def page_url(self) -> str:
-        """Read the selected page URL on the owning event loop."""
-        if not self._page or self._page.is_closed():
-            return ""
-        return self._page.url
+        """Live URL probe, protected as a read-only maintenance scope."""
+        self._assert_call_context(registers=True)
+        return await self._run_live_reader(
+            "page_url",
+            lambda: "" if self._page is None or self._page.is_closed() else self._page.url,
+        )
 
     async def browser_is_connected(self) -> bool:
-        """Read browser connection state on the owning event loop."""
-        if not self._browser:
-            return False
-        if hasattr(self._browser, "is_closed") and self._browser.is_closed():
-            return False
-        return not hasattr(self._browser, "is_connected") or self._browser.is_connected()
+        """Live connection probe, protected as a read-only maintenance scope."""
+        self._assert_call_context(registers=True)
+        def read_connection():
+            if not self._browser:
+                return False
+            if hasattr(self._browser, "is_closed") and self._browser.is_closed():
+                return False
+            return not hasattr(self._browser, "is_connected") or self._browser.is_connected()
+        return await self._run_live_reader("browser_is_connected", read_connection)
 
     async def capture_runtime_snapshot(self) -> Dict[str, Any]:
-        """Return runtime evidence using the same objects as browser actions."""
-        probe = await self._validate_runtime(
-            stage="runtime report",
-            require_non_blank=self._is_existing_mode(),
-        )
-        return {
-            **probe,
-            "browser_connected": self._browser is not None
-            and (not hasattr(self._browser, "is_connected") or self._browser.is_connected()),
-            "external_connection": self._external_connection,
-            "browser_owned": self._browser_owned,
-            "state": self._state_manager.get_state().value,
-        }
+        """Capture live runtime evidence under a read-only maintenance scope."""
+        self._assert_call_context(registers=True)
+        async def capture():
+            probe = await self._validate_runtime(
+                stage="runtime report",
+                require_non_blank=self._is_existing_mode(),
+            )
+            return {
+                **probe,
+                "browser_connected": self._browser is not None
+                and (not hasattr(self._browser, "is_connected") or self._browser.is_connected()),
+                "external_connection": self._external_connection,
+                "browser_owned": self._browser_owned,
+                "state": self._state_manager.get_state().value,
+            }
+        return await self._run_live_reader("capture_runtime_snapshot", capture)
 
     async def _execute_javascript_impl(self, script: str, arg=None) -> Any:
         """Internal implementation of execute_javascript."""
-        await self.ensure_healthy()
+        await self._ensure_healthy_locked()
         if self._state_manager.get_state() == BrowserState.SHUTDOWN:
             return None
         try:
@@ -1990,23 +2749,23 @@ class BrowserManager:
     
     @property
     def current_url(self) -> str:
-        """Get current URL."""
-        return self._current_url
-    
+        """Return the last published URL snapshot."""
+        return self._status_snapshot.copy("current_url") or ""
+
     @property
     def current_title(self) -> str:
-        """Get current page title."""
-        return self._current_title
-    
+        """Return the last published title snapshot."""
+        return self._status_snapshot.copy("current_title") or ""
+
     @property
     def current_site(self) -> str:
-        """Get current site."""
-        return self._current_site
+        """Return the last published site snapshot."""
+        return self._status_snapshot.copy("current_site") or ""
     
     def set_current_site(self, site: str):
-        """Set current site."""
-        self._current_site = site
-    
+        """Synchronously update detached current-site metadata."""
+        self._set_current_site(site)
+
     @property
     def is_ready(self) -> bool:
         """Check if browser is ready."""
@@ -2073,14 +2832,14 @@ class BrowserManager:
     
     @property
     def pages(self):
-        """Get all pages (tabs)."""
-        return self._pages if hasattr(self, '_pages') else [self._page] if self._page else []
-    
+        """Return detached page metadata; never expose live Playwright Page objects."""
+        return self._status_snapshot.copy("pages") or []
+
     @property
     def tabs(self):
-        """Get all tabs (alias for pages)."""
-        return self.pages
-    
+        """Return detached tab metadata."""
+        return self._status_snapshot.copy("tabs") or []
+
     # =========================================
     # TAB MANAGEMENT
     # =========================================
@@ -2278,39 +3037,25 @@ class BrowserManager:
         return True
     
     def set_current_site(self, site: str):
-        """
-        Set current site name.
-        
-        Args:
-            site: Site name
-        """
-        self._current_site = site
-    
+        """Synchronously update detached current-site metadata."""
+        self._set_current_site(site)
+
     # =========================================
     # METRICS AND STATUS
     # =========================================
     
     def get_status(self) -> Dict[str, Any]:
-        """Get comprehensive status."""
-        return {
-            "state": self._state_manager.get_state().value,
-            "current_url": self._current_url,
-            "current_title": self._current_title,
-            "current_site": self._current_site,
-            "attachment": dict(self._attachment_diagnostics),
-            "health": self._health_monitor.get_health_summary(),
-            "queue": self._queue.get_statistics(),
-            "metrics": self._metrics.get_all_metrics(),
-            "session": (self._session.to_dict() if hasattr(self._session, "to_dict") else self._session) if self._session else None,
-        }
-    
+        """Return a defensive detached status snapshot; safe without a running loop."""
+        return self._status_snapshot.copy()
+
     def get_metrics(self) -> Dict[str, Any]:
-        """Get metrics."""
-        return self._metrics.get_all_metrics()
-    
+        """Return the last published metrics snapshot."""
+        return self._status_snapshot.copy("metrics") or {}
+
     def get_logs(self, limit: int = 50) -> List[Dict[str, Any]]:
-        """Get recent logs."""
-        return [entry.to_dict() for entry in self._logger.get_recent(limit)]
+        """Return detached log dictionaries from the last published snapshot."""
+        logs = self._status_snapshot.copy("logs") or []
+        return logs[-max(0, int(limit)):] if limit else []
 
 
 # Playwright-safe facades used by platform adapters.  They retain selectors,
