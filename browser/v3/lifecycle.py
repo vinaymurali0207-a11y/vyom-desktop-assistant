@@ -526,6 +526,20 @@ class ShutdownReport:
         }
 
 
+@dataclass
+class ShutdownGeneration:
+    """Pre-created coordinator generation state used by fail-closed shutdown."""
+
+    generation: int
+    report: ShutdownReport
+    future: asyncio.Future
+    finish_started: bool = False
+    token_release_attempted: bool = False
+    snapshot_release_state: SnapshotReleaseState = SnapshotReleaseState.NOT_DETACHED
+    emergency_detail: Optional[str] = None
+    snapshot: Optional[ResourceSnapshot] = None
+
+
 class StatusSnapshot:
     """Thread-safe, detached and defensively copied status snapshot container."""
 
@@ -572,6 +586,21 @@ class StatusSnapshot:
             if key is None:
                 return copy.deepcopy(self._data)
             return copy.deepcopy(self._data.get(key))
+
+    def update(self, changes: Dict[str, Any]) -> int:
+        """Atomically merge detached scalar/container changes into the snapshot."""
+        if not isinstance(changes, dict):
+            raise TypeError("snapshot changes must be a dictionary")
+        detached = self._detach(changes)
+        with self._lock:
+            merged = dict(self._data)
+            merged.update(detached)
+            revision = self._revision + 1
+            merged["captured_at"] = datetime.now(timezone.utc).isoformat()
+            merged["snapshot_revision"] = revision
+            self._data = merged
+            self._revision = revision
+            return revision
 
     @property
     def revision(self) -> int:
