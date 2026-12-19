@@ -407,7 +407,7 @@ class BrowserManager:
             report.reason = "coordinator_finish_failed_restart_required"
 
         try:
-            self._state_manager.try_set_state(
+            self._try_set_state(
                 BrowserState.SHUTDOWN,
                 allowed_from={
                     BrowserState.NOT_INITIALIZED,
@@ -584,7 +584,7 @@ class BrowserManager:
             and not generation.report.restart_required
         )
         if can_complete:
-            transitioned = self._state_manager.try_set_state(
+            transitioned = self._try_set_state(
                 BrowserState.NOT_INITIALIZED,
                 allowed_from={BrowserState.SHUTDOWN},
                 reason="Shutdown complete",
@@ -643,7 +643,7 @@ class BrowserManager:
         except BaseException as poison_error:
             report.warnings.append(repr(poison_error))
         try:
-            self._state_manager.try_set_state(
+            self._try_set_state(
                 BrowserState.SHUTDOWN,
                 allowed_from={
                     BrowserState.NOT_INITIALIZED,
@@ -949,7 +949,7 @@ class BrowserManager:
             self._thread_id = threading.get_ident()
             self._attachment_diagnostics = {}
 
-            self._state_manager.set_state(BrowserState.STARTING, "Initializing browser")
+            self._set_state(BrowserState.STARTING, "Initializing browser")
             if self._config.session_persistence:
                 persistence_dir = "browser_sessions"
                 self._session = BrowserSession(self._session_id, persistence_dir)
@@ -964,22 +964,22 @@ class BrowserManager:
                         stage="initialize",
                         require_non_blank=self._is_existing_mode(),
                     )
-                self._state_manager.set_state(BrowserState.READY, "Browser initialized")
+                self._set_state(BrowserState.READY, "Browser initialized")
                 self._logger.log_launch(browser_name, True, 0)
                 self._print_runtime_banner()
                 self._publish_status_snapshot()
                 return True
 
-            self._state_manager.set_state(BrowserState.FAILED, "Browser launch failed")
+            self._set_state(BrowserState.FAILED, "Browser launch failed")
             raise BrowserLaunchError("Browser initialization failed.")
         except BrowserLaunchError:
             if self._state_manager.get_state() == BrowserState.STARTING:
-                self._state_manager.set_state(BrowserState.FAILED, "Browser launch failed")
+                self._set_state(BrowserState.FAILED, "Browser launch failed")
             self._publish_status_snapshot()
             raise
         except Exception as error:
             if self._state_manager.get_state() is not BrowserState.SHUTDOWN:
-                self._state_manager.set_state(
+                self._set_state(
                     BrowserState.FAILED, f"Initialization error: {error}"
                 )
             self._logger.log(
@@ -1773,7 +1773,7 @@ class BrowserManager:
             self._shutdown_done = generation.future
             self._last_report = report
 
-            self._state_manager.try_set_state(
+            self._try_set_state(
                 BrowserState.SHUTDOWN,
                 allowed_from={
                     BrowserState.NOT_INITIALIZED,
@@ -2022,7 +2022,7 @@ class BrowserManager:
         start_time = time.time()
         
         try:
-            self._state_manager.set_state(BrowserState.BUSY, "Navigating")
+            self._set_state(BrowserState.BUSY, "Navigating")
             
             try:
                 await self._page.goto(
@@ -2064,7 +2064,7 @@ class BrowserManager:
                 },
             )
             
-            self._state_manager.set_state(BrowserState.READY, "Navigation complete")
+            self._set_state(BrowserState.READY, "Navigation complete")
             return True
             
         except Exception as e:
@@ -2100,7 +2100,7 @@ class BrowserManager:
             
             # Only set state if not already shutdown
             if self._state_manager.get_state() != BrowserState.SHUTDOWN:
-                self._state_manager.set_state(BrowserState.READY, "Navigation failed")
+                self._set_state(BrowserState.READY, "Navigation failed")
             
             if recovery_result.success:
                 return True
@@ -2193,7 +2193,7 @@ class BrowserManager:
         start_time = time.time()
         
         try:
-            self._state_manager.set_state(BrowserState.BUSY, "Clicking")
+            self._set_state(BrowserState.BUSY, "Clicking")
             
             element = await self._wait_for_locator(
                 selector, timeout, state="visible", index=index, locator_steps=locator_steps
@@ -2204,7 +2204,7 @@ class BrowserManager:
             duration_ms = (time.time() - start_time) * 1000
             self._logger.log_click(selector, True, duration_ms)
             
-            self._state_manager.set_state(BrowserState.READY, "Click complete")
+            self._set_state(BrowserState.READY, "Click complete")
             return True
             
         except Exception as e:
@@ -2212,7 +2212,7 @@ class BrowserManager:
             self._logger.log_click(selector, False, duration_ms, str(e))
             
             if self._state_manager.get_state() != BrowserState.SHUTDOWN:
-                self._state_manager.set_state(BrowserState.READY, "Click failed")
+                self._set_state(BrowserState.READY, "Click failed")
             raise SelectorMissingError(
                 f"Stage: click\nElement not found or not clickable: {selector}"
             ) from e
@@ -2249,7 +2249,7 @@ class BrowserManager:
         start_time = time.time()
         
         try:
-            self._state_manager.set_state(BrowserState.BUSY, "Typing")
+            self._set_state(BrowserState.BUSY, "Typing")
             
             element = await self._wait_for_locator(
                 selector, timeout, state="visible", index=index, locator_steps=locator_steps
@@ -2260,7 +2260,7 @@ class BrowserManager:
             duration_ms = (time.time() - start_time) * 1000
             self._logger.log_type(selector, text, True, duration_ms)
             
-            self._state_manager.set_state(BrowserState.READY, "Typing complete")
+            self._set_state(BrowserState.READY, "Typing complete")
             return True
             
         except Exception as e:
@@ -2268,7 +2268,7 @@ class BrowserManager:
             self._logger.log_type(selector, text, False, duration_ms, str(e))
             
             if self._state_manager.get_state() != BrowserState.SHUTDOWN:
-                self._state_manager.set_state(BrowserState.READY, "Typing failed")
+                self._set_state(BrowserState.READY, "Typing failed")
             raise TypingFailedError(f"Stage: type\nFailed to type text: {str(e)}") from e
     
     async def get_text(self, selector: str, index: Optional[int] = None, locator_steps=None) -> str:
