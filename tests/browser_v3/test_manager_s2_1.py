@@ -185,6 +185,88 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(manager._last_report.complete)
         self.assertEqual(manager._state_manager.get_state(), BrowserState.NOT_INITIALIZED)
 
+    async def test_new_init_epoch_invalidates_previous_completed_shutdown_report(self):
+        manager = self.manager
+        manager._initialize_legacy = AsyncMock(return_value=True)
+
+        self.assertTrue(await self._call(manager.shutdown()))
+        first_generation = manager._shutdown_generation.generation
+        self.assertEqual(manager._last_report.epoch, 0)
+
+        self.assertTrue(await self._call(manager.initialize()))
+        self.assertEqual(manager._epoch, 1)
+        self.assertTrue(await self._call(manager.shutdown()))
+        self.assertGreater(manager._shutdown_generation.generation, first_generation)
+        self.assertEqual(manager._last_report.epoch, 1)
+
+    async def test_ready_noop_init_does_not_advance_epoch(self):
+        manager = self.manager
+        manager._state_manager.set_state(BrowserState.STARTING, "test")
+        manager._state_manager.set_state(BrowserState.READY, "test")
+        manager._initialize_legacy = AsyncMock(return_value=True)
+
+        self.assertTrue(await self._call(manager.initialize()))
+        self.assertEqual(manager._epoch, 0)
+
+    async def test_poison_without_coordinator_completes_pending_future(self):
+        manager = self.manager
+        loop = asyncio.get_running_loop()
+        report = ShutdownReport(epoch=0, generation=4)
+        generation = ShutdownGeneration(4, report, loop.create_future())
+        manager._shutdown_generation = generation
+        manager._shutdown_done = generation.future
+        manager._phase_a_active = False
+        manager._shutdown_task = None
+
+        manager._poison("coordinator_failed", detail="injected Phase A failure")
+
+        self.assertTrue(generation.future.done())
+        self.assertTrue(generation.report.restart_required)
+        self.assertEqual(generation.report.reason, "coordinator_failed")
+        self.assertIs(generation.future.result(), generation.report)
+
+    async def test_poison_during_phase_a_defers_future_completion(self):
+        manager = self.manager
+        loop = asyncio.get_running_loop()
+        generation = ShutdownGeneration(
+            5, ShutdownReport(generation=5), loop.create_future()
+        )
+        manager._shutdown_generation = generation
+        manager._shutdown_done = generation.future
+        manager._phase_a_active = True
+        manager._shutdown_task = None
+
+        manager._poison("coordinator_failed", detail="phase A still active")
+
+        self.assertFalse(generation.future.done())
+        self.assertTrue(generation.report.restart_required)
+        manager._phase_a_active = False
+
+    async def test_phase_a_exception_poisons_and_completes_precreated_future(self):
+        manager = self.manager
+
+        def fail_recompute():
+            raise RuntimeError("injected Phase A recompute failure")
+
+        manager._recompute_quiescence = fail_recompute
+        result = await self._call(manager.shutdown())
+
+        self.assertFalse(result)
+        self.assertIsNotNone(manager._shutdown_generation)
+        self.assertTrue(manager._shutdown_generation.future.done())
+        self.assertTrue(manager._last_report.restart_required)
+        self.assertFalse(manager._phase_a_active)
+        self.assertTrue(manager._closing)
+        self.assertTrue(manager._ownership_uncertain)
+
+    async def test_shutdown_after_poison_without_generation_starts_nothing(self):
+        manager = self.manager
+        manager._poison("coordinator_failed")
+        generation_count = manager._shutdown_generation_counter
+
+        self.assertFalse(await self._call(manager.shutdown()))
+        self.assertEqual(manager._shutdown_generation_counter, generation_count)
+
     async def test_shutdown_single_flight_joiners_share_one_generation(self):
         manager = self.manager
         started = asyncio.Event()
@@ -316,6 +398,38 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(manager._ownership_uncertain)
         self.assertTrue(manager._exclusion.poisoned)
 
+    async def test_coordinator_finish_is_idempotent_and_releases_token_once(self):
+        manager = self.manager
+        loop = asyncio.get_running_loop()
+        manager._state_manager.set_state(BrowserState.SHUTDOWN, "test shutdown")
+        manager._closing = True
+        generation = ShutdownGeneration(
+            6, ShutdownReport(generation=6), loop.create_future()
+        )
+        manager._shutdown_generation = generation
+        manager._shutdown_done = generation.future
+        token = await manager._exclusion.acquire(
+            "coordinator-test", wait=False, timeout=0
+        )
+        release_count = 0
+        original_release = manager._exclusion.release
+
+        def counted_release(current_token):
+            nonlocal release_count
+            release_count += 1
+            return original_release(current_token)
+
+        manager._exclusion.release = counted_release
+        outcome = ReleaseResult(complete=True)
+        first = manager._coordinator_finish(generation, token, None, outcome, None)
+        second = manager._coordinator_finish(generation, token, None, outcome, None)
+
+        self.assertIs(first, second)
+        self.assertEqual(release_count, 1)
+        self.assertTrue(first.complete)
+        self.assertTrue(generation.future.done())
+        self.assertFalse(manager._closing)
+
     async def test_emergency_finish_quarantines_snapshot_and_completes_future(self):
         manager = self.manager
         loop = asyncio.get_running_loop()
@@ -360,6 +474,21 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
 class TestManagerDetachedStatus(unittest.TestCase):
     def setUp(self):
         self.manager = BrowserManager(BrowserConfig(log_actions=False))
+
+    def test_state_property_is_a_detached_enum_not_mutable_manager(self):
+        self.assertIsInstance(self.manager.state, BrowserState)
+        self.assertFalse(hasattr(self.manager.state, "set_state"))
+        self.assertEqual(self.manager.state, BrowserState.NOT_INITIALIZED)
+
+    def test_shutdown_report_getter_returns_defensive_snapshot(self):
+        self.manager._last_report = ShutdownReport(
+            complete=False, in_progress=True, epoch=2, generation=7
+        )
+        self.manager._publish_status_snapshot()
+        report = self.manager.get_shutdown_report()
+        self.assertEqual(report["generation"], 7)
+        report["generation"] = 99
+        self.assertEqual(self.manager.get_shutdown_report()["generation"], 7)
 
     def test_status_getters_work_without_a_running_loop_on_foreign_thread(self):
         self.manager._set_current_page_metadata("https://example.com", "Example")
