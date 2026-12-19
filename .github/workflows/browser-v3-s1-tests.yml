@@ -1,0 +1,29 @@
+name: Browser V3 S1 tests
+
+on:
+  push:
+    branches:
+      - implementation/browser-v3-s1
+  pull_request:
+    branches:
+      - implementation/browser-v3-s1
+
+jobs:
+  s1-contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Verify interpreter prerequisite
+        run: python --version
+      - name: State transition contract
+        run: python -m unittest discover -s tests/browser_v3 -p "test_state.py" -v
+      - name: Lifecycle primitive contract
+        run: python -m unittest discover -s tests/browser_v3 -p "test_lifecycle.py" -v
+      - name: Existing configuration compatibility
+        run: python -m unittest discover -s tests/browser_v3 -p "test_config.py" -v
