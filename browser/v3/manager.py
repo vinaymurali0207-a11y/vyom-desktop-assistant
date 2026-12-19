@@ -351,12 +351,14 @@ class BrowserManager:
     ) -> None:
         """Fail closed on uncertain ownership; this method never propagates."""
         self._closing = True
+        self._ownership_uncertain = True
         if entry is not None:
             if not entry.uncertain:
+                if reason in self._anonymous_poisons:
+                    self._anonymous_poisons.discard(reason)
+                    self._uncertain_owners = max(0, self._uncertain_owners - 1)
                 entry.uncertain = True
                 self._uncertain_owners += 1
-            if detail:
-                entry.action = entry.action
         elif reason not in self._anonymous_poisons:
             self._anonymous_poisons.add(reason)
             self._uncertain_owners += 1
@@ -406,6 +408,10 @@ class BrowserManager:
         except BaseException:
             pass
         self._last_report = report
+        try:
+            self._publish_status_snapshot()
+        except BaseException:
+            pass
         if (
             generation is not None
             and (self._shutdown_task is None or self._shutdown_task.done())
@@ -459,9 +465,9 @@ class BrowserManager:
         report: ShutdownReport,
     ) -> None:
         """Complete the generation-owned future once, without cancelling joiners."""
+        self._last_report = report
         if not generation.future.done():
             generation.future.set_result(report)
-        self._last_report = report
 
     def _quarantine_snapshot(
         self,
@@ -1771,6 +1777,7 @@ class BrowserManager:
                 entry.cancel_count += 1
 
             self._recompute_quiescence()
+            self._publish_status_snapshot()
             self._shutdown_task = loop.create_task(
                 self._coordinator(generation),
                 name=f"browser-v3-shutdown-{generation.generation}",
@@ -2125,7 +2132,7 @@ class BrowserManager:
             return False
         try:
             await self._page.go_forward()
-            self._current_url = self._page.url
+            self._set_current_page_metadata(self._page.url)
             return True
         except Exception:
             return False
@@ -3037,10 +3044,6 @@ class BrowserManager:
         self._logger.log(ActionType.NAVIGATE, "Refreshed page")
         return True
     
-    def set_current_site(self, site: str):
-        """Synchronously update detached current-site metadata."""
-        self._set_current_site(site)
-
     # =========================================
     # METRICS AND STATUS
     # =========================================
