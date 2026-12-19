@@ -623,6 +623,7 @@ class BrowserTimeouts:
         if not isinstance(action, str) or not action:
             raise ValueError("action must be a non-empty string")
         cfg = cls._config(config)
+        cfg.validate_timeouts()
         action = action.strip().lower()
         if action in cls._NAVIGATION_ACTIONS:
             operation_budget = float(cfg.navigate_operation_timeout)
@@ -638,6 +639,7 @@ class BrowserTimeouts:
     def for_init(cls, *, config=None) -> float:
         """Return D_init_req = lock wait + init work + C_init."""
         cfg = cls._config(config)
+        cfg.validate_timeouts()
         init_cleanup = float(cfg.driver_stop_wait) + float(cfg.release_step_timeout)
         return cls._effective_lock_wait(cfg) + float(cfg.init_operation_timeout) + init_cleanup
 
@@ -645,6 +647,7 @@ class BrowserTimeouts:
     def attempt_for_verb(cls, action: str, *, config=None) -> float:
         """Return A_v: per-attempt action timeout from Revision 6d §10."""
         cfg = cls._config(config)
+        cfg.validate_timeouts()
         action = action.strip().lower()
         if action in cls._NAVIGATION_ACTIONS:
             return float(cfg.navigate_attempt_timeout)
