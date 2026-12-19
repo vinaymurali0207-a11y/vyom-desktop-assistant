@@ -136,7 +136,6 @@ class TestS0ArchitectureLints(unittest.TestCase):
         }
         self.assertFalse(calls & forbidden, f"forbidden nested calls: {sorted(calls & forbidden)}")
 
-    @unittest.expectedFailure
     def test_register_entry_is_immediately_followed_by_try(self):
         """Registration must be the last statement before the protected try."""
         self.assertIsNotNone(self.manager_tree, "manager.py must be present")
@@ -161,7 +160,6 @@ class TestS0ArchitectureLints(unittest.TestCase):
                 )
         self.assertTrue(registering_functions, "_register_entry call sites must be discoverable")
 
-    @unittest.expectedFailure
     def test_register_finally_references_only_pre_try_names(self):
         """The finalizer must not depend on variables assigned inside the try."""
         self.assertIsNotNone(self.manager_tree, "manager.py must be present")
