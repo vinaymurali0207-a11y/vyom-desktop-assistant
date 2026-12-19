@@ -49,7 +49,7 @@ class BrowserConfig:
     
     # Recovery settings
     recovery_timeout: int = 20  # seconds
-    recovery_retries: int = 1  # Only retry once as per requirements
+    recovery_retries: int = 1  # Maximum failure recoveries per operation
     
     # Queue settings
     queue_timeout: int = 120  # seconds
@@ -258,6 +258,12 @@ class BrowserConfig:
             "navigation_timeout": self.navigation_timeout,
             "element_timeout": self.element_timeout,
             "recovery_retries": self.recovery_retries,
+            "exclusion_waiting": self.exclusion_waiting,
+            "lock_wait_cap": self.lock_wait_cap,
+            "proxy_margin": self.proxy_margin,
+            "driver_stop_wait": self.driver_stop_wait,
+            "driver_exit_hard_cap": self.driver_exit_hard_cap,
+            "shutdown_wait_cap": self.shutdown_wait_cap,
             "headless": self.headless,
             "viewport": f"{self.viewport_width}x{self.viewport_height}",
         }
