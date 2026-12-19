@@ -25,5 +25,7 @@ jobs:
         run: python -m unittest discover -s tests/browser_v3 -p "test_state.py" -v
       - name: Lifecycle primitive contract
         run: python -m unittest discover -s tests/browser_v3 -p "test_lifecycle.py" -v
+      - name: Architecture lint gate
+        run: python -m unittest discover -s tests/browser_v3 -p "test_architecture_lints.py" -v
       - name: Existing configuration compatibility
         run: python -m unittest discover -s tests/browser_v3 -p "test_config.py" -v
