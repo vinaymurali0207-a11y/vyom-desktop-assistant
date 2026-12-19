@@ -47,12 +47,15 @@ def _run_async(coro):
     except RuntimeError:
         current_loop = None
 
+    from browser.v3.lifecycle import run_public_call
+
     bg_loop = _get_background_loop()
     if current_loop is bg_loop:
-        # Avoid deadlock if already on the background loop thread
-        return coro
+        # Avoid deadlock if already on the background loop thread. The caller
+        # must await the dedicated marked task.
+        return run_public_call(coro)
 
-    future = asyncio.run_coroutine_threadsafe(coro, bg_loop)
+    future = asyncio.run_coroutine_threadsafe(run_public_call(coro), bg_loop)
     return future.result(timeout=60)
 
 
@@ -144,8 +147,7 @@ class SyncBrowserProxy:
         """Shutdown BrowserManager."""
         from browser.v3.manager import get_browser_manager
         mgr = get_browser_manager()
-        _run_async(mgr.shutdown())
-        return True
+        return bool(_run_async(mgr.shutdown()))
 
     # -------------------------
     # Navigation
@@ -230,17 +232,12 @@ class SyncBrowserProxy:
 
     def close_current_tab(self):
         mgr = _ensure_initialized()
-        pages = mgr.pages
-        if len(pages) > 1:
-            # Close the active (last) page
-            page = mgr._page
-            if page:
-                tab_id = next(
-                    (k for k, v in getattr(mgr, "_pages", {}).items() if v is page),
-                    None,
-                )
-                if tab_id:
-                    return _run_async(mgr.close_tab(tab_id))
+        tabs = mgr.tabs
+        if len(tabs) > 1:
+            active = next((tab for tab in tabs if tab.get("is_active")), tabs[-1])
+            tab_id = active.get("tab_id")
+            if tab_id:
+                return _run_async(mgr.close_tab(tab_id))
         return False
 
     def close_tab(self):
@@ -248,10 +245,10 @@ class SyncBrowserProxy:
 
     def switch_tab(self, target=""):
         mgr = _ensure_initialized()
-        pages = getattr(mgr, "_pages", {})
-        if not pages:
+        tabs = mgr.tabs
+        if not tabs:
             return
-        tab_ids = list(pages.keys())
+        tab_ids = [tab.get("tab_id") for tab in tabs]
         try:
             index = int(target) - 1 if str(target).isdigit() else 0
             index = max(0, min(index, len(tab_ids) - 1))
