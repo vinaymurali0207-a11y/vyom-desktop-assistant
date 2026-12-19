@@ -267,6 +267,125 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self._call(manager.shutdown()))
         self.assertEqual(manager._shutdown_generation_counter, generation_count)
 
+    async def test_shutdown_with_zero_owners_completes_from_not_init_ready_and_failed(self):
+        for target in (
+            BrowserState.NOT_INITIALIZED,
+            BrowserState.READY,
+            BrowserState.FAILED,
+        ):
+            with self.subTest(state=target):
+                manager = BrowserManager(BrowserConfig(log_actions=False))
+                if target is BrowserState.READY:
+                    manager._state_manager.set_state(BrowserState.STARTING, "test")
+                    manager._state_manager.set_state(BrowserState.READY, "test")
+                elif target is BrowserState.FAILED:
+                    manager._state_manager.set_state(BrowserState.STARTING, "test")
+                    manager._state_manager.set_state(BrowserState.FAILED, "test")
+
+                self.assertTrue(await self._call(manager.shutdown()))
+                self.assertTrue(manager._last_report.complete)
+                self.assertEqual(manager._state_manager.get_state(), BrowserState.NOT_INITIALIZED)
+                self.assertEqual(manager._work_tasks, {})
+                self.assertIsNone(manager._exclusion.owner())
+                self.assertTrue(manager._shutdown_generation.future.done())
+
+    async def test_ghost_exclusion_owner_poisoned_without_detach_or_release(self):
+        manager = self.manager
+        manager._config.phase_b_acquire_timeout = 0.01
+        ghost = await manager._exclusion.acquire(
+            "unregistered-ghost", wait=False, timeout=0
+        )
+        manager._browser = object()
+        manager._context = object()
+        manager._page = object()
+        manager._playwright = object()
+
+        result = await self._call(manager.shutdown())
+
+        self.assertFalse(result)
+        self.assertTrue(manager._shutdown_generation.future.done())
+        self.assertTrue(manager._last_report.restart_required)
+        self.assertEqual(manager._last_report.reason, "lock_not_acquirable")
+        self.assertEqual(manager._state_manager.get_state(), BrowserState.SHUTDOWN)
+        self.assertTrue(manager._closing)
+        self.assertTrue(manager._ownership_uncertain)
+        self.assertIs(manager._exclusion.owner(), ghost)
+        self.assertIsNotNone(manager._browser)
+        self.assertIsNotNone(manager._context)
+        self.assertIsNotNone(manager._page)
+        self.assertEqual(manager._quarantine, [])
+
+        with self.assertRaises(BrowserRestartRequiredError):
+            await self._call(manager.initialize())
+        self.assertEqual(
+            manager._exclusion.release(ghost),
+            ReleaseOutcome.CONFIRMED,
+        )
+
+    async def test_stale_quiesced_signal_cannot_skip_registered_owner_cleanup(self):
+        manager = self.manager
+        entered = asyncio.Event()
+        cleanup_entered = asyncio.Event()
+        allow_cleanup = asyncio.Event()
+        release_called = asyncio.Event()
+
+        async def owner_call():
+            manager._assert_call_context(registers=True)
+            entry = manager._register_entry("operation", "gated-owner")
+            try:
+                entered.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cleanup_entered.set()
+                    await allow_cleanup.wait()
+                    raise
+            finally:
+                manager._finalize(entry)
+
+        async def observed_release(snapshot):
+            release_called.set()
+            return ReleaseResult(complete=True)
+
+        manager._release_snapshot = observed_release
+        owner = asyncio.create_task(self._call(owner_call()))
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        manager._quiesced.set()  # stale signal from an earlier generation
+        shutdown = asyncio.create_task(self._call(manager.shutdown()))
+        await asyncio.wait_for(cleanup_entered.wait(), timeout=2)
+
+        self.assertFalse(manager._quiesced.is_set())
+        self.assertFalse(manager._shutdown_generation.future.done())
+        self.assertFalse(release_called.is_set())
+
+        allow_cleanup.set()
+        with self.assertRaises(BrowserShutdownIncompleteError):
+            await asyncio.wait_for(owner, timeout=2)
+        self.assertTrue(await asyncio.wait_for(shutdown, timeout=3))
+        self.assertTrue(release_called.is_set())
+        self.assertEqual(manager._work_tasks, {})
+        self.assertTrue(manager._last_report.complete)
+
+    async def test_done_but_registered_owner_is_poisoned_as_orphan(self):
+        manager = self.manager
+
+        async def register_orphan():
+            manager._assert_call_context(registers=True)
+            return manager._register_entry("operation", "orphan")
+
+        entry = await self._call(register_orphan())
+        self.assertTrue(entry.task.done())
+        self.assertIn(entry.entry_id, manager._work_tasks)
+
+        result = await self._call(manager.shutdown())
+
+        self.assertFalse(result)
+        self.assertTrue(entry.uncertain)
+        self.assertIn(entry.entry_id, manager._work_tasks)
+        self.assertEqual(manager._last_report.reason, "registry_uncertain")
+        self.assertTrue(manager._last_report.restart_required)
+        self.assertTrue(manager._shutdown_generation.future.done())
+
     async def test_shutdown_single_flight_joiners_share_one_generation(self):
         manager = self.manager
         started = asyncio.Event()
