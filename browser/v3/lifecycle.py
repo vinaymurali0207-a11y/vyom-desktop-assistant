@@ -647,11 +647,11 @@ class BrowserTimeouts:
         cfg = cls._config(config)
         action = action.strip().lower()
         if action in cls._NAVIGATION_ACTIONS:
-            return 35.0
+            return float(cfg.navigate_attempt_timeout)
         if action in cls._WAIT_ACTIONS:
-            return 20.0
+            return float(cfg.load_state_attempt_timeout)
         if action in cls._CLICK_TYPE_ACTIONS:
-            return 15.0
+            return float(cfg.click_type_attempt_timeout)
         raise ValueError(f"No Revision 6d attempt timeout mapping for browser action: {action}")
 
     @classmethod
