@@ -59,6 +59,43 @@ class TestStateManager(unittest.TestCase):
         self.manager.set_state(BrowserState.SHUTDOWN, "Shutdown during init")
         self.assertEqual(self.manager.get_state(), BrowserState.SHUTDOWN)
 
+    def test_try_set_state_respects_allowed_from(self):
+        self.assertTrue(
+            self.manager.try_set_state(
+                BrowserState.STARTING,
+                allowed_from={BrowserState.NOT_INITIALIZED},
+                reason="guarded init",
+            )
+        )
+        self.assertEqual(self.manager.get_state(), BrowserState.STARTING)
+
+    def test_try_set_state_rejects_disallowed_source_without_history_change(self):
+        before = self.manager.get_transition_history()
+        self.assertFalse(
+            self.manager.try_set_state(
+                BrowserState.READY,
+                allowed_from={BrowserState.FAILED},
+                reason="must not happen",
+            )
+        )
+        self.assertEqual(self.manager.get_state(), BrowserState.NOT_INITIALIZED)
+        self.assertEqual(self.manager.get_transition_history(), before)
+
+    def test_try_set_state_rejects_invalid_edge_without_raising(self):
+        self.assertFalse(self.manager.try_set_state(BrowserState.READY))
+        self.assertEqual(self.manager.get_state(), BrowserState.NOT_INITIALIZED)
+
+    def test_is_idle_tracks_in_flight_states(self):
+        self.assertTrue(self.manager.is_idle())
+        self.manager.set_state(BrowserState.STARTING)
+        self.assertFalse(self.manager.is_idle())
+        self.manager.set_state(BrowserState.READY)
+        self.assertTrue(self.manager.is_idle())
+        self.manager.set_state(BrowserState.BUSY)
+        self.assertFalse(self.manager.is_idle())
+        self.manager.set_state(BrowserState.RECOVERING)
+        self.assertFalse(self.manager.is_idle())
+
     def test_transition_history(self):
         self.manager.set_state(BrowserState.STARTING, "Init")
         self.manager.set_state(BrowserState.READY, "Ready")
