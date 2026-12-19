@@ -323,7 +323,6 @@ class TestS0ArchitectureLints(unittest.TestCase):
                 f"{fn.name}: absorbing must be set before awaiting",
             )
 
-    @unittest.expectedFailure
     def test_new_lifecycle_code_does_not_use_bare_asyncio_wait_for(self):
         """New lifecycle primitives must use bounded(), not asyncio.wait_for()."""
         lifecycle_tree = _load_tree(LIFECYCLE_PATH)
