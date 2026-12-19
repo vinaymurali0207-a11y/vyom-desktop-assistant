@@ -346,6 +346,8 @@ def _consume_detached_task(task: asyncio.Future) -> None:
         return
     if error is not None:
         _logger.warning("bounded_child_finished_after_caller_exit: %r", error)
+    else:
+        _logger.warning("bounded_discarded_result_after_caller_exit")
 
 
 async def bounded(
