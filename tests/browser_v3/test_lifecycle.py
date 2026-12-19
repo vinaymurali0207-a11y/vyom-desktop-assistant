@@ -131,9 +131,11 @@ class TestBounded(unittest.IsolatedAsyncioTestCase):
         owner = asyncio.create_task(bounded(child(), 60, cancel_grace=0.2))
         await started.wait()
         owner.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await owner
+        with self.assertLogs("browser.v3.lifecycle", level="WARNING") as captured:
+            with self.assertRaises(asyncio.CancelledError):
+                await owner
         self.assertTrue(child_cancelled.is_set())
+        self.assertTrue(any("bounded_discarded_result" in line for line in captured.output))
 
     async def test_caller_cancellation_wins_even_if_child_finishes_during_grace(self):
         started = asyncio.Event()
@@ -207,6 +209,31 @@ class TestExclusion(unittest.IsolatedAsyncioTestCase):
             await exclusion.acquire("waiter", wait=True, timeout=0.01)
         self.assertEqual(exclusion.waiting_count(), 0)
         exclusion.release(owner)
+
+    async def test_grant_at_timeout_boundary_is_not_lost(self):
+        from unittest.mock import patch
+
+        exclusion = Exclusion()
+        owner = await exclusion.acquire("owner", wait=False, timeout=0)
+        original_wait = asyncio.wait
+        released = False
+
+        async def wait_then_grant(futures, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+            nonlocal released
+            done, pending = await original_wait(
+                futures, timeout=timeout, return_when=return_when
+            )
+            if not released and timeout is not None and not done:
+                released = True
+                exclusion.release(owner)
+            return done, pending
+
+        with patch("asyncio.wait", new=wait_then_grant):
+            granted = await exclusion.acquire("waiter", wait=True, timeout=0.01)
+        self.assertTrue(released)
+        self.assertEqual(granted.owner_id, "waiter")
+        self.assertIs(exclusion.owner(), granted)
+        exclusion.release(granted)
 
     async def test_wait_cancellation_removes_waiter(self):
         exclusion = Exclusion()
