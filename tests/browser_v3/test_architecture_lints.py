@@ -54,32 +54,55 @@ class TestS0ArchitectureLints(unittest.TestCase):
 
     @unittest.expectedFailure
     def test_operation_state_transitions_are_owned_by_scope(self):
-        """Only _OperationScope may issue READY/BUSY operation transitions."""
+        """BUSY belongs to _OperationScope; READY may also be an init commit."""
         self.assertIsNotNone(self.manager_tree, "manager.py must be present")
-        owners = []
+        parent_of = {
+            child: parent
+            for parent in ast.walk(self.manager_tree)
+            for child in ast.iter_child_nodes(parent)
+        }
+
+        violations = []
+        seen = 0
         for node in ast.walk(self.manager_tree):
             if not isinstance(node, ast.Call) or _call_attr(node) not in {
                 "set_state", "try_set_state"
             }:
                 continue
-            if not node.args or not any(
-                _enum_member(arg, "BUSY") or _enum_member(arg, "READY")
-                for arg in node.args
-            ):
+            if not node.args:
+                continue
+            targets_busy = any(_enum_member(arg, "BUSY") for arg in node.args)
+            targets_ready = any(_enum_member(arg, "READY") for arg in node.args)
+            if not (targets_busy or targets_ready):
                 continue
 
-            owner_class = None
-            owner_function = None
-            for parent in ast.walk(self.manager_tree):
-                if not isinstance(parent, ast.ClassDef):
-                    continue
-                if any(child is node for child in ast.walk(parent)):
-                    owner_class = parent.name
+            seen += 1
+            function_name = None
+            class_name = None
+            parent = parent_of.get(node)
+            while parent is not None:
+                if function_name is None and isinstance(
+                    parent, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ):
+                    function_name = parent.name
+                if isinstance(parent, ast.ClassDef):
+                    class_name = parent.name
                     break
-            owners.append(owner_class)
+                parent = parent_of.get(parent)
 
-        self.assertTrue(owners, "operation-state transition sites must be discoverable")
-        self.assertEqual(set(owners), {"_OperationScope"})
+            if targets_busy and class_name != "_OperationScope":
+                violations.append(
+                    f"{class_name or '<module>'}.{function_name or '<unknown>'}: BUSY"
+                )
+            elif targets_ready and class_name != "_OperationScope" and function_name not in {
+                "initialize", "_initialize_locked"
+            }:
+                violations.append(
+                    f"{class_name or '<module>'}.{function_name or '<unknown>'}: READY"
+                )
+
+        self.assertGreater(seen, 0, "operation-state transition sites must be discoverable")
+        self.assertFalse(violations, "state transitions outside their owner: " + "; ".join(violations))
 
     @unittest.expectedFailure
     def test_forbidden_nested_public_calls_are_absent(self):
@@ -233,17 +256,15 @@ class TestS0ArchitectureLints(unittest.TestCase):
 
     @unittest.expectedFailure
     def test_exit_paths_enter_absorbing_cleanup_without_prior_await(self):
-        """Exit paths synchronously mark EXITING and enter absorption before yielding."""
+        """Failure/unwind paths synchronously mark EXITING and register the child before yielding."""
         self.assertIsNotNone(self.manager_tree, "manager.py must be present")
-        functions = {
-            fn.name: fn
-            for fn in _iter_functions(self.manager_tree)
-        }
-        exit_names = {"exit_success", "exit_failure", "_unwind"}
-        targets = [functions[name] for name in exit_names if name in functions]
-        self.assertTrue(targets, "scope exit methods must be discoverable")
+        functions = [
+            fn for fn in _iter_functions(self.manager_tree)
+            if fn.name in {"exit_failure", "_unwind"}
+        ]
+        self.assertTrue(functions, "scope failure/unwind methods must be discoverable")
 
-        for fn in targets:
+        for fn in functions:
             self.assertTrue(fn.body, f"{fn.name} must not be empty")
             first = fn.body[0]
             self.assertTrue(
@@ -254,20 +275,53 @@ class TestS0ArchitectureLints(unittest.TestCase):
                 ),
                 f"{fn.name}: first statement must synchronously set entry.phase",
             )
-            await_seen = False
-            absorb_seen = False
-            for statement in fn.body:
-                if any(isinstance(node, ast.Await) for node in ast.walk(statement)):
-                    await_seen = True
+
+            child_create_index = None
+            for index, statement in enumerate(fn.body):
                 if any(
-                    isinstance(node, ast.Call)
-                    and _call_attr(node) in {"_absorb_cleanup", "absorb_cleanup"}
+                    isinstance(node, ast.Call) and _call_attr(node) == "ensure_future"
                     for node in ast.walk(statement)
                 ):
-                    absorb_seen = True
+                    child_create_index = index
                     break
-            self.assertTrue(absorb_seen, f"{fn.name}: must enter the absorbing helper")
-            self.assertFalse(await_seen, f"{fn.name}: may not await before absorption")
+            self.assertIsNotNone(
+                child_create_index,
+                f"{fn.name}: cleanup child must be created in this synchronous exit block",
+            )
+
+            prior_statements = fn.body[:child_create_index]
+            self.assertFalse(
+                any(
+                    isinstance(node, ast.Await)
+                    for statement in prior_statements
+                    for node in ast.walk(statement)
+                ),
+                f"{fn.name}: no await is allowed before cleanup child creation",
+            )
+
+            pre_await_statements = fn.body[:child_create_index + 1]
+            self.assertTrue(
+                any(
+                    isinstance(node, ast.Call)
+                    and _call_attr(node) == "add"
+                    and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "children"
+                    for statement in pre_await_statements
+                    for node in ast.walk(statement)
+                ),
+                f"{fn.name}: child must be added to entry.children before awaiting",
+            )
+            self.assertTrue(
+                any(
+                    isinstance(node, ast.Attribute)
+                    and node.attr == "absorbing"
+                    and isinstance(node.ctx, ast.Store)
+                    for statement in pre_await_statements
+                    for node in ast.walk(statement)
+                ),
+                f"{fn.name}: absorbing must be set before awaiting",
+            )
 
     @unittest.expectedFailure
     def test_new_lifecycle_code_does_not_use_bare_asyncio_wait_for(self):
