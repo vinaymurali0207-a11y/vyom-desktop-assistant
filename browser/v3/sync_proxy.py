@@ -374,7 +374,8 @@ class _PageProxy:
 
     @property
     def url(self):
-        return _run_async(self._mgr.page_url())
+        """Return cached detached URL metadata; do not probe Playwright here."""
+        return self._mgr.current_url
 
     def content(self):
         return _run_async(self._mgr.page_content())
