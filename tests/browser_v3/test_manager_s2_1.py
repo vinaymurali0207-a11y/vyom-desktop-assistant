@@ -157,7 +157,12 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
         )
         await asyncio.wait_for(started.wait(), timeout=3)
         shutdown = asyncio.create_task(self._call(manager.shutdown()))
-        self.assertTrue(await asyncio.wait_for(shutdown, timeout=5))
+        shutdown_result = await asyncio.wait_for(shutdown, timeout=5)
+        self.assertTrue(
+            shutdown_result,
+            f"shutdown report={manager._last_report.to_dict() if manager._last_report else None}; "
+            f"warnings={manager._last_report.warnings if manager._last_report else None}",
+        )
         with self.assertRaises(BrowserShutdownIncompleteError):
             await asyncio.wait_for(operation, timeout=3)
         await asyncio.sleep(0)
@@ -169,7 +174,13 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
 
     async def test_first_shutdown_before_initialization_completes_epoch_zero(self):
         manager = self.manager
-        self.assertTrue(await self._call(manager.shutdown()))
+        result = await self._call(manager.shutdown())
+        self.assertTrue(
+            result,
+            f"shutdown report={manager._last_report.to_dict() if manager._last_report else None}; "
+            f"state={manager._state_manager.get_state().value}; "
+            f"warnings={manager._last_report.warnings if manager._last_report else None}",
+        )
         self.assertEqual(manager._last_report.epoch, 0)
         self.assertTrue(manager._last_report.complete)
         self.assertEqual(manager._state_manager.get_state(), BrowserState.NOT_INITIALIZED)
@@ -186,7 +197,16 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
 
         manager._release_snapshot = delayed_release
         first = asyncio.create_task(self._call(manager.shutdown()))
-        await asyncio.wait_for(started.wait(), timeout=3)
+        try:
+            await asyncio.wait_for(started.wait(), timeout=3)
+        except TimeoutError:
+            self.fail(
+                "coordinator did not reach _release_snapshot; "
+                f"report={manager._last_report.to_dict() if manager._last_report else None}; "
+                f"state={manager._state_manager.get_state().value}; "
+                f"closing={manager._closing}; ownership_uncertain={manager._ownership_uncertain}; "
+                f"warnings={manager._last_report.warnings if manager._last_report else None}"
+            )
         generation = manager._shutdown_generation.generation
         second = asyncio.create_task(self._call(manager.shutdown()))
         await asyncio.sleep(0)
