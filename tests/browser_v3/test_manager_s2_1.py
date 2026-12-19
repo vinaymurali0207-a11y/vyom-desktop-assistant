@@ -130,7 +130,7 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
         first = asyncio.create_task(
             self._call(manager._execute_through_queue("navigate", slow_operation))
         )
-        await started.wait()
+        await asyncio.wait_for(started.wait(), timeout=3)
         with self.assertRaises(BrowserBusyError):
             await self._call(
                 manager._execute_through_queue("get_text", lambda: "second")
@@ -155,11 +155,11 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
                 manager._execute_through_queue("navigate", cancellable_operation)
             )
         )
-        await started.wait()
+        await asyncio.wait_for(started.wait(), timeout=3)
         shutdown = asyncio.create_task(self._call(manager.shutdown()))
-        self.assertTrue(await shutdown)
+        self.assertTrue(await asyncio.wait_for(shutdown, timeout=5))
         with self.assertRaises(BrowserShutdownIncompleteError):
-            await operation
+            await asyncio.wait_for(operation, timeout=3)
         await asyncio.sleep(0)
         self.assertTrue(manager._last_report.complete)
         self.assertEqual(manager._state_manager.get_state(), BrowserState.NOT_INITIALIZED)
@@ -186,13 +186,13 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
 
         manager._release_snapshot = delayed_release
         first = asyncio.create_task(self._call(manager.shutdown()))
-        await started.wait()
+        await asyncio.wait_for(started.wait(), timeout=3)
         generation = manager._shutdown_generation.generation
         second = asyncio.create_task(self._call(manager.shutdown()))
         await asyncio.sleep(0)
         finish.set()
-        self.assertTrue(await first)
-        self.assertTrue(await second)
+        self.assertTrue(await asyncio.wait_for(first, timeout=5))
+        self.assertTrue(await asyncio.wait_for(second, timeout=5))
         self.assertEqual(manager._shutdown_generation.generation, generation)
         self.assertTrue(manager._last_report.complete)
 
