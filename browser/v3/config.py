@@ -139,11 +139,14 @@ class BrowserConfig:
     recancel_interval: float = 5.0
     recancel_max: int = 3
     straggler_advice_after: float = 60.0
-    init_operation_timeout: float = 30.0
+    init_operation_timeout: float = 60.0
     navigate_operation_timeout: float = 115.0
     click_type_operation_timeout: float = 75.0
     load_state_operation_timeout: float = 85.0
     preflight_timeout: float = 25.0
+    navigate_attempt_timeout: float = 35.0
+    click_type_attempt_timeout: float = 15.0
+    load_state_attempt_timeout: float = 20.0
     cleanup_reserve: float = 25.0
 
     def validate_timeouts(self) -> Dict[str, float]:
@@ -177,6 +180,9 @@ class BrowserConfig:
             "click_type_operation_timeout": self.click_type_operation_timeout,
             "load_state_operation_timeout": self.load_state_operation_timeout,
             "preflight_timeout": self.preflight_timeout,
+            "navigate_attempt_timeout": self.navigate_attempt_timeout,
+            "click_type_attempt_timeout": self.click_type_attempt_timeout,
+            "load_state_attempt_timeout": self.load_state_attempt_timeout,
             "cleanup_reserve": self.cleanup_reserve,
             "recovery_timeout": self.recovery_timeout,
             "health_check_timeout": self.health_check_timeout,
@@ -188,7 +194,7 @@ class BrowserConfig:
             raise BrowserConfigError("lock_wait_cap must be a finite non-negative number")
         if not isinstance(self.recancel_max, int) or isinstance(self.recancel_max, bool) or self.recancel_max < 0:
             raise BrowserConfigError("recancel_max must be a non-negative integer")
-        if not isinstance(self.recovery_retries, int) or self.recovery_retries < 0:
+        if not isinstance(self.recovery_retries, int) or isinstance(self.recovery_retries, bool) or self.recovery_retries < 0:
             raise BrowserConfigError("recovery_retries must be a non-negative integer")
         if self.proxy_margin < self.post_cancel_verify_timeout:
             raise BrowserConfigError("proxy_margin must cover post_cancel_verify_timeout")
@@ -202,12 +208,19 @@ class BrowserConfig:
             + self.driver_stop_wait
             + self.proxy_margin
         )
-        if self.shutdown_wait_cap < expected_shutdown:
+        if abs(float(self.shutdown_wait_cap) - expected_shutdown) > 1e-9:
             raise BrowserConfigError(
-                "shutdown_wait_cap must cover cleanup, Phase B acquire, driver stop, and proxy margin"
+                "shutdown_wait_cap must equal cleanup_reserve + phase_b_acquire_timeout + driver_stop_wait + proxy_margin"
             )
-        if self.close_browser_proxy_timeout < self.shutdown_wait_cap + self.proxy_margin:
-            raise BrowserConfigError("close_browser_proxy_timeout must cover shutdown_wait_cap + proxy_margin")
+        expected_close_proxy = float(self.shutdown_wait_cap) + float(self.proxy_margin)
+        if abs(float(self.close_browser_proxy_timeout) - expected_close_proxy) > 1e-9:
+            raise BrowserConfigError("close_browser_proxy_timeout must equal shutdown_wait_cap + proxy_margin")
+        if abs(float(self.cleanup_reserve) - (float(self.cleanup_floor) + float(self.recovery_timeout))) > 1e-9:
+            raise BrowserConfigError("cleanup_reserve must equal cleanup_floor + recovery_timeout")
+        if abs(float(self.preflight_timeout) - (float(self.health_check_timeout) + float(self.recovery_timeout))) > 1e-9:
+            raise BrowserConfigError("preflight_timeout must equal health_check_timeout + recovery_timeout")
+        if self.exclusion_waiting and self.lock_wait_cap <= 0:
+            raise BrowserConfigError("lock_wait_cap must be positive when exclusion_waiting is enabled")
 
         operation = {
             "navigate": self.navigate_operation_timeout,
@@ -218,10 +231,21 @@ class BrowserConfig:
         }
         return {
             "effective_lock_wait": effective_lock_wait,
+            "navigate_attempt": self.navigate_attempt_timeout,
+            "click_type_attempt": self.click_type_attempt_timeout,
+            "load_state_attempt": self.load_state_attempt_timeout,
+            "preflight": self.preflight_timeout,
+            "failure_recovery": self.recovery_timeout,
+            "cleanup_reserve": self.cleanup_reserve,
+            "navigate_operation": self.navigate_operation_timeout,
+            "click_type_operation": self.click_type_operation_timeout,
+            "load_state_operation": self.load_state_operation_timeout,
             "navigate_request": effective_lock_wait + self.navigate_operation_timeout + self.cleanup_reserve,
             "click_type_request": effective_lock_wait + self.click_type_operation_timeout + self.cleanup_reserve,
             "load_state_request": effective_lock_wait + self.load_state_operation_timeout + self.cleanup_reserve,
+            "init_cleanup": self.driver_stop_wait + self.release_step_timeout,
             "init_request": effective_lock_wait + self.init_operation_timeout + self.driver_stop_wait + self.release_step_timeout,
+            "init_proxy": effective_lock_wait + self.init_operation_timeout + self.driver_stop_wait + self.release_step_timeout + self.proxy_margin,
             "shutdown_wait": self.shutdown_wait_cap,
             "close_browser_proxy": self.close_browser_proxy_timeout,
             **{f"operation_{key}": value for key, value in operation.items()},
