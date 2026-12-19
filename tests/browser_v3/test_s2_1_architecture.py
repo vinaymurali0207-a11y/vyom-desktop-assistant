@@ -175,7 +175,8 @@ class TestS21Architecture(unittest.TestCase):
                     isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "_finalize"
-                    for node in ast.walk(protected.finalbody)
+                    for statement_in_finally in protected.finalbody
+                    for node in ast.walk(statement_in_finally)
                 ))
                 checked += 1
         self.assertGreaterEqual(checked, 4)
