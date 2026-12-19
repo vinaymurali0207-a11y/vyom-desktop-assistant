@@ -135,6 +135,22 @@ class TestBounded(unittest.IsolatedAsyncioTestCase):
             await owner
         self.assertTrue(child_cancelled.is_set())
 
+    async def test_caller_cancellation_wins_even_if_child_finishes_during_grace(self):
+        started = asyncio.Event()
+
+        async def child():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return "discarded side effect result"
+
+        owner = asyncio.create_task(bounded(child(), 60, cancel_grace=0.2))
+        await started.wait()
+        owner.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await owner
+
 
 class TestExclusion(unittest.IsolatedAsyncioTestCase):
     async def test_immediate_acquire_and_release(self):
@@ -236,6 +252,18 @@ class TestExclusion(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome, ReleaseOutcome.UNCERTAIN)
         self.assertTrue(exclusion.poisoned)
         self.assertIs(exclusion.owner(), owner)
+
+    async def test_wrong_event_loop_is_rejected(self):
+        exclusion = Exclusion()
+        await exclusion.acquire("owner", wait=False, timeout=0)
+
+        def foreign_loop_call():
+            async def attempt():
+                await exclusion.acquire("foreign", wait=False, timeout=0)
+            return asyncio.run(attempt())
+
+        with self.assertRaises(BrowserReentrancyError):
+            await asyncio.to_thread(foreign_loop_call)
 
 
 class TestDedicatedPublicCall(unittest.IsolatedAsyncioTestCase):
@@ -365,6 +393,10 @@ class TestBrowserTimeouts(unittest.TestCase):
         self.assertEqual(BrowserTimeouts.for_verb("page_wait_for_load_state", config=config), 110)
         self.assertEqual(BrowserTimeouts.for_init(config=config), 80)
         self.assertEqual(BrowserTimeouts.proxy_for_init(config=config), 85)
+
+        self.assertEqual(BrowserTimeouts.attempt_for_verb("navigate", config=config), 35)
+        self.assertEqual(BrowserTimeouts.attempt_for_verb("click", config=config), 15)
+        self.assertEqual(BrowserTimeouts.attempt_for_verb("wait_page", config=config), 20)
 
     def test_waiting_mode_adds_only_configured_lock_wait(self):
         from browser.v3.config import BrowserConfig
