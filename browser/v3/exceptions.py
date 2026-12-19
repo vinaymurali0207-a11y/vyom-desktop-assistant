@@ -160,3 +160,35 @@ class HealthCheckFailed(BrowserError):
 class BrowserHealthError(HealthCheckFailed):
     """Raised when an attached browser cannot perform a live health probe."""
     pass
+
+
+class OperationTimeoutError(BrowserError):
+    """Raised when an operation cannot begin a stage within its deadline."""
+
+    def __init__(self, message="Operation deadline exhausted", *, stage="operation"):
+        super().__init__(message)
+        self.stage = stage
+
+
+class BrowserShutdownIncompleteError(BrowserError):
+    """Raised when shutdown could not be confirmed complete within its budget."""
+
+
+class BrowserRestartRequiredError(BrowserError):
+    """Raised when ownership is uncertain and the Vyom process must be restarted."""
+
+
+class BrowserReentrancyError(BrowserError):
+    """Raised for wrong-loop, duplicate-owner, or nested public-call access."""
+
+
+class BrowserBusyError(BrowserError):
+    """Raised when the browser exclusion is held or has queued waiters."""
+
+
+class BrowserConfigError(BrowserError, ValueError):
+    """Raised when browser timeout or runtime configuration is inconsistent."""
+
+
+class CleanupChildCancelledError(BrowserError):
+    """Raised when a cleanup child cancels itself independently of its owner."""
