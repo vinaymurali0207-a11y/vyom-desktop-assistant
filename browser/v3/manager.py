@@ -101,6 +101,7 @@ class BrowserManager:
         self._shutdown_task: Optional[asyncio.Task] = None
         self._shutdown_done: Optional[asyncio.Future] = None
         self._shutdown_generation_counter = 0
+        self._epoch = 0
         self._last_report: Optional[ShutdownReport] = None
         self._quarantine: List[ResourceSnapshot] = []
         self._exclusion = Exclusion(on_uncertain=self._handle_exclusion_uncertain)
