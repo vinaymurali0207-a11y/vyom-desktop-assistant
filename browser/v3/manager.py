@@ -219,6 +219,27 @@ class BrowserManager:
                 "shutdown/join cannot run while holding the browser exclusion"
             )
 
+    def _set_state(self, new_state: BrowserState, reason: str = "") -> None:
+        """Change state and immediately publish its detached status snapshot."""
+        self._state_manager.set_state(new_state, reason)
+        self._publish_status_snapshot()
+
+    def _try_set_state(
+        self,
+        new_state: BrowserState,
+        allowed_from=None,
+        reason: str = "",
+    ) -> bool:
+        """Guarded state transition with an immediate snapshot publication."""
+        changed = self._state_manager.try_set_state(
+            new_state,
+            allowed_from=allowed_from,
+            reason=reason,
+        )
+        if changed:
+            self._publish_status_snapshot()
+        return changed
+
     def _register_entry(self, kind: str, action: str) -> _WorkEntry:
         """Register the current dedicated task as the sole owner entry."""
         task = asyncio.current_task()
@@ -2805,9 +2826,9 @@ class BrowserManager:
         return _ManagerPageProxy(self)
     
     @property
-    def state(self):
-        """Get state manager."""
-        return self._state_manager
+    def state(self) -> BrowserState:
+        """Return a detached state value, not the mutable StateManager."""
+        return self._state_manager.get_state()
     
     @property
     def queue(self):
@@ -3052,6 +3073,10 @@ class BrowserManager:
     def get_status(self) -> Dict[str, Any]:
         """Return a defensive detached status snapshot; safe without a running loop."""
         return self._status_snapshot.copy()
+
+    def get_shutdown_report(self) -> Optional[Dict[str, Any]]:
+        """Return a detached copy of the most recently published shutdown report."""
+        return self._status_snapshot.copy("shutdown_report")
 
     def get_metrics(self) -> Dict[str, Any]:
         """Return the last published metrics snapshot."""
