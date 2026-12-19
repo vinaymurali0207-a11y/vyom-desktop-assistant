@@ -12,6 +12,7 @@ import asyncio
 import threading
 import logging
 from memory import recall, remember
+from browser.v3.exceptions import BrowserReentrancyError
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +52,14 @@ def _run_async(coro):
 
     bg_loop = _get_background_loop()
     if current_loop is bg_loop:
-        # Avoid deadlock if already on the background loop thread. The caller
-        # must await the dedicated marked task.
-        return run_public_call(coro)
+        # The synchronous proxy cannot block its owner loop, and returning a
+        # coroutine would silently break the synchronous API contract.
+        close = getattr(coro, "close", None)
+        if callable(close):
+            close()
+        raise BrowserReentrancyError(
+            "synchronous browser proxy cannot be called from its owner event loop"
+        )
 
     future = asyncio.run_coroutine_threadsafe(run_public_call(coro), bg_loop)
     return future.result(timeout=60)
