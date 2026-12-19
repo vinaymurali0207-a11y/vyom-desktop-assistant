@@ -315,6 +315,8 @@ class TestManagerS21(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(manager._page)
         self.assertEqual(manager._quarantine, [])
 
+        # Restore a valid timeout hierarchy before proving the restart gate.
+        manager._config.phase_b_acquire_timeout = 5.0
         with self.assertRaises(BrowserRestartRequiredError):
             await self._call(manager.initialize())
         self.assertEqual(
