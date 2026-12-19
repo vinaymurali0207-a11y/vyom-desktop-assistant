@@ -31,5 +31,7 @@ jobs:
         run: python -m unittest discover -s tests/browser_v3 -p "test_manager_s2_1.py" -v
       - name: S2.1 architecture gate
         run: python -m unittest discover -s tests/browser_v3 -p "test_s2_1_architecture.py" -v
+      - name: S2.1 synchronous proxy
+        run: python -m unittest discover -s tests/browser_v3 -p "test_sync_proxy_s2_1.py" -v
       - name: Existing configuration compatibility
         run: python -m unittest discover -s tests/browser_v3 -p "test_config.py" -v
