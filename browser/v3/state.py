@@ -213,6 +213,36 @@ class StateManager:
         
         return to_state in valid_transitions.get(from_state, set())
     
+    def try_set_state(
+        self,
+        new_state: BrowserState,
+        allowed_from=None,
+        reason: str = "",
+    ) -> bool:
+        """Attempt a transition without raising when its source state is not allowed.
+
+        When allowed_from is supplied, it is an additional guard: the current
+        state must be a member before the transition table is evaluated.
+        Invalid or disallowed transitions leave state and history unchanged.
+        """
+        with self._lock:
+            old_state = self._state
+            if allowed_from is not None and old_state not in set(allowed_from):
+                return False
+            if not self._is_valid_transition(old_state, new_state):
+                return False
+
+            self._state = new_state
+            self._state_transitions.append({
+                "from": old_state.value,
+                "to": new_state.value,
+                "timestamp": datetime.now().isoformat(),
+                "reason": reason,
+            })
+            if len(self._state_transitions) > 100:
+                self._state_transitions = self._state_transitions[-100:]
+            return True
+
     def set_session_state(self, session_state: BrowserSessionState):
         """Set the current session state."""
         with self._lock:
@@ -283,6 +313,15 @@ class StateManager:
         with self._lock:
             return self._state == BrowserState.READY
     
+    def is_idle(self) -> bool:
+        """Return whether no startup, operation, or recovery is in flight."""
+        with self._lock:
+            return self._state not in {
+                BrowserState.STARTING,
+                BrowserState.BUSY,
+                BrowserState.RECOVERING,
+            }
+
     def is_healthy(self) -> bool:
         """Check if browser is in a healthy state operations."""
         with self._lock:
