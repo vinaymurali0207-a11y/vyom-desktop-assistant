@@ -204,6 +204,18 @@ class TestExclusion(unittest.IsolatedAsyncioTestCase):
         self.assertIs(exclusion.owner(), owner)
         exclusion.release(owner)
 
+    async def test_cancel_racing_with_grant_returns_ownership(self):
+        exclusion = Exclusion()
+        owner = await exclusion.acquire("owner", wait=False, timeout=0)
+        waiter = asyncio.create_task(exclusion.acquire("waiter", wait=True, timeout=60))
+        await asyncio.sleep(0)
+        exclusion.release(owner)  # grants to waiter, but it has not resumed yet
+        waiter.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await waiter
+        self.assertIsNone(exclusion.owner())
+        self.assertEqual(exclusion.waiting_count(), 0)
+
     async def test_poison_fails_waiters_and_rejects_new_acquires(self):
         exclusion = Exclusion()
         owner = await exclusion.acquire("owner", wait=False, timeout=0)
@@ -285,8 +297,14 @@ class TestDetachedSnapshots(unittest.TestCase):
 
     def test_snapshot_rejects_live_and_non_plain_objects(self):
         snapshot = StatusSnapshot()
-        with self.assertRaises(TypeError):
-            snapshot.publish({"task": asyncio.Future()})
+        loop = asyncio.new_event_loop()
+        future = loop.create_future()
+        try:
+            with self.assertRaises(TypeError):
+                snapshot.publish({"task": future})
+        finally:
+            future.cancel()
+            loop.close()
 
     def test_snapshot_can_be_read_from_foreign_thread_without_event_loop(self):
         snapshot = StatusSnapshot({"state": "ready", "pages": [{"url": "https://example.com"}]})
@@ -318,7 +336,8 @@ class TestLifecycleDataContracts(unittest.TestCase):
         snapshot = ResourceSnapshot(owned=False, identity=(123, 10.5))
         self.assertFalse(snapshot.owned)
         self.assertEqual(snapshot.identity, (123, 10.5))
-        self.assertEqual(snapshot_release_state(), SnapshotReleaseState.NOT_DETACHED)
+        self.assertIsInstance(snapshot.detached_at.isoformat(), str)
+        self.assertEqual(SnapshotReleaseState.NOT_DETACHED.value, "not_detached")
 
     def test_shutdown_report_restart_reason_is_sticky(self):
         report = ShutdownReport(reason="operation_not_stopped")
@@ -365,10 +384,6 @@ class TestBrowserTimeouts(unittest.TestCase):
     def test_unknown_action_fails_closed(self):
         with self.assertRaises(ValueError):
             BrowserTimeouts.for_verb("mystery_action")
-
-
-def snapshot_release_state():
-    return SnapshotReleaseState.NOT_DETACHED
 
 
 if __name__ == "__main__":
