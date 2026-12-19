@@ -161,10 +161,11 @@ class TestTransitionTableContract(unittest.TestCase):
     def test_transition_table_has_not_gained_or_lost_edges(self):
         """Guard the exact approved table rather than checking only valid examples."""
         states = tuple(BrowserState)
+        manager = StateManager()
         actual = {
             source: {
                 target for target in states
-                if StateManager()._is_valid_transition(source, target)
+                if manager._is_valid_transition(source, target)
             }
             for source in states
         }
