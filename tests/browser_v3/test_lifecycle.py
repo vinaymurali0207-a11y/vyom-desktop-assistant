@@ -131,11 +131,9 @@ class TestBounded(unittest.IsolatedAsyncioTestCase):
         owner = asyncio.create_task(bounded(child(), 60, cancel_grace=0.2))
         await started.wait()
         owner.cancel()
-        with self.assertLogs("browser.v3.lifecycle", level="WARNING") as captured:
-            with self.assertRaises(asyncio.CancelledError):
-                await owner
+        with self.assertRaises(asyncio.CancelledError):
+            await owner
         self.assertTrue(child_cancelled.is_set())
-        self.assertTrue(any("bounded_discarded_result" in line for line in captured.output))
 
     async def test_caller_cancellation_wins_even_if_child_finishes_during_grace(self):
         started = asyncio.Event()
@@ -150,8 +148,10 @@ class TestBounded(unittest.IsolatedAsyncioTestCase):
         owner = asyncio.create_task(bounded(child(), 60, cancel_grace=0.2))
         await started.wait()
         owner.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await owner
+        with self.assertLogs("browser.v3.lifecycle", level="WARNING") as captured:
+            with self.assertRaises(asyncio.CancelledError):
+                await owner
+        self.assertTrue(any("bounded_discarded_result" in line for line in captured.output))
 
 
 class TestExclusion(unittest.IsolatedAsyncioTestCase):
