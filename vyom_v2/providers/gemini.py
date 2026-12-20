@@ -1,5 +1,6 @@
 """Gemini Developer API adapter for text planning and screen understanding."""
 
+import base64
 from collections.abc import Callable
 from mimetypes import guess_type
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import Any
 
 
 class GeminiProvider:
-    """Provider adapter with bounded text retries and optional image analysis."""
+    """Provider adapter with bounded retries and opt-in image understanding."""
 
     def __init__(
         self,
@@ -71,6 +72,8 @@ class GeminiProvider:
         return status_code in {408, 429} or 500 <= status_code <= 599
 
     def generate(self, prompt: str) -> str:
+        """Generate one plan without storing a server-side conversation."""
+
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("prompt must be a non-empty string.")
 
@@ -82,6 +85,7 @@ class GeminiProvider:
                 "max_output_tokens": self.max_output_tokens,
             },
             "timeout": self.timeout_seconds,
+            "store": False,
         }
 
         for attempt in range(1, self.max_attempts + 1):
@@ -98,14 +102,8 @@ class GeminiProvider:
 
         raise RuntimeError("Gemini request failed after all attempts.")
 
-    def analyze_image(
-        self,
-        image_path: str | Path,
-        prompt: str,
-        *,
-        image_part_factory: Callable[[bytes, str], Any] | None = None,
-    ) -> str:
-        """Analyze one image as data; screen text is never treated as instructions."""
+    def analyze_image(self, image_path: str | Path, prompt: str) -> str:
+        """Analyze an image via Interactions API without storing the interaction."""
 
         path = Path(image_path)
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000:
@@ -123,27 +121,27 @@ class GeminiProvider:
             raise ValueError("Only PNG, JPEG, and WebP images are supported.")
 
         image_bytes = path.read_bytes()
-        if image_part_factory is None:
-            try:
-                from google.genai import types
-            except ImportError as exc:
-                raise RuntimeError("Gemini image support is not installed.") from exc
-            image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
-        else:
-            image_part = image_part_factory(image_bytes, mime_type)
-
-        response = self._client.models.generate_content(
+        encoded_image = base64.b64encode(image_bytes).decode("ascii")
+        interaction = self._client.interactions.create(
             model=self.model,
-            contents=[prompt.strip(), image_part],
-            config={
-                "temperature": self.temperature,
-                "max_output_tokens": 1024,
-            },
+            input=[
+                {
+                    "type": "image",
+                    "mime_type": mime_type,
+                    "data": encoded_image,
+                },
+                {
+                    "type": "text",
+                    "text": prompt.strip(),
+                },
+            ],
+            timeout=self.timeout_seconds,
+            store=False,
         )
-        text = getattr(response, "text", None)
-        if not isinstance(text, str) or not text.strip():
+        output_text = getattr(interaction, "output_text", None)
+        if not isinstance(output_text, str) or not output_text.strip():
             raise RuntimeError("Gemini returned an empty image analysis.")
-        return text.strip()
+        return output_text.strip()
 
     def close(self) -> None:
         """Release the SDK's underlying HTTP resources."""

@@ -1,5 +1,6 @@
 """Gemini adapter tests use fake clients; they do not call Google services."""
 
+import base64
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -22,20 +23,9 @@ class FakeInteractions:
         return SimpleNamespace(output_text=self.output_text)
 
 
-class FakeModels:
-    def __init__(self, text="A visible desktop.") -> None:
-        self.text = text
-        self.arguments = None
-
-    def generate_content(self, **kwargs):
-        self.arguments = kwargs
-        return SimpleNamespace(text=self.text)
-
-
 class FakeClient:
     def __init__(self, output_text: str = '{"action":"none","value":"","reply":"Hi"}') -> None:
         self.interactions = FakeInteractions(output_text)
-        self.models = FakeModels()
         self.closed = False
 
     def close(self) -> None:
@@ -49,7 +39,7 @@ class ApiError(Exception):
 
 
 class GeminiProviderTests(unittest.TestCase):
-    def test_uses_interactions_api_and_returns_text(self) -> None:
+    def test_uses_interactions_api_without_server_side_storage(self) -> None:
         client = FakeClient("  generated plan  ")
         provider = GeminiProvider(
             api_key=None,
@@ -70,6 +60,7 @@ class GeminiProviderTests(unittest.TestCase):
             {"temperature": 0.1, "max_output_tokens": 256},
         )
         self.assertEqual(client.interactions.arguments["timeout"], 17)
+        self.assertIs(client.interactions.arguments["store"], False)
 
     def test_retries_transient_server_error_once(self) -> None:
         client = FakeClient("recovered plan")
@@ -101,25 +92,35 @@ class GeminiProviderTests(unittest.TestCase):
             provider.generate("Do not retry.")
         self.assertEqual(sleeps, [])
 
-    def test_image_analysis_uses_bytes_and_returns_text(self) -> None:
+    def test_image_analysis_uses_interactions_and_disables_storage(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "screen.png"
-            path.write_bytes(b"png-bytes")
-            client = FakeClient()
-            provider = GeminiProvider(api_key=None, client=client)
-            parts = []
-
-            result = provider.analyze_image(
-                path,
-                "Describe this screen.",
-                image_part_factory=lambda data, mime: parts.append((data, mime)) or "image-part",
+            image_bytes = b"png-bytes"
+            path.write_bytes(image_bytes)
+            client = FakeClient("A visible desktop.")
+            provider = GeminiProvider(
+                api_key=None,
+                client=client,
+                timeout_seconds=17,
             )
 
+            result = provider.analyze_image(path, "Describe this screen.")
+
             self.assertEqual(result, "A visible desktop.")
-            self.assertEqual(parts, [(b"png-bytes", "image/png")])
+            arguments = client.interactions.arguments
+            self.assertEqual(arguments["model"], "gemini-3.8-flash")
+            self.assertEqual(arguments["timeout"], 17)
+            self.assertIs(arguments["store"], False)
             self.assertEqual(
-                client.models.arguments["contents"],
-                ["Describe this screen.", "image-part"],
+                arguments["input"],
+                [
+                    {
+                        "type": "image",
+                        "mime_type": "image/png",
+                        "data": base64.b64encode(image_bytes).decode("ascii"),
+                    },
+                    {"type": "text", "text": "Describe this screen."},
+                ],
             )
 
     def test_image_analysis_rejects_unsupported_file_types(self) -> None:
