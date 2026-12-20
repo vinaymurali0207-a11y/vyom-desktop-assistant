@@ -8,7 +8,9 @@ from vyom_v2.core import (
     ActionRegistry,
     ActionRequest,
     ActionResult,
+    CommandPlan,
     CommandRouter,
+    CommandRoutingError,
     SQLiteConversationMemory,
 )
 
@@ -65,32 +67,51 @@ class ActionRegistryTests(unittest.TestCase):
 
 
 class CommandRouterTests(unittest.TestCase):
-    def test_original_text_is_preserved(self) -> None:
+    def test_original_text_is_preserved_and_plan_is_not_executed(self) -> None:
         received: list[str] = []
 
-        def handler(text: str) -> ActionResult:
+        def handler(text: str) -> CommandPlan:
             received.append(text)
-            return ActionResult.ok("Received.")
+            return CommandPlan(
+                action=ActionRequest("type_text", "Hello Vinay!"),
+                reply="Typing your text.",
+            )
 
         router = CommandRouter([handler])
         original = "type Hello Vinay!"
-        result = router.dispatch(original)
+        plan = router.dispatch(original)
 
-        self.assertTrue(result.success)
         self.assertEqual(received, [original])
+        self.assertIsInstance(plan, CommandPlan)
+        self.assertEqual(plan.action.value, "Hello Vinay!")
 
     def test_router_continues_after_no_match(self) -> None:
         calls: list[str] = []
         router = CommandRouter(
             [
                 lambda _: None,
-                lambda text: calls.append(text) or ActionResult.ok("Matched."),
-                lambda _: ActionResult.ok("Should not run."),
+                lambda text: calls.append(text) or CommandPlan(
+                    action=ActionRequest("open_app", "chrome"),
+                    reply="Opening Chrome.",
+                ),
+                lambda _: CommandPlan(
+                    action=ActionRequest("open_app", "notepad"),
+                    reply="Opening Notepad.",
+                ),
             ]
         )
-        result = router.dispatch("open chrome")
-        self.assertTrue(result.success)
+        plan = router.dispatch("open chrome")
+        self.assertIsNotNone(plan)
         self.assertEqual(calls, ["open chrome"])
+        self.assertEqual(plan.action.value, "chrome")
+
+    def test_handler_failure_does_not_fall_through_to_another_handler(self) -> None:
+        def broken(_: str):
+            raise RuntimeError("internal detail")
+
+        router = CommandRouter([broken, lambda _: None])
+        with self.assertRaises(CommandRoutingError):
+            router.dispatch("do something")
 
 
 class SQLiteConversationMemoryTests(unittest.TestCase):
@@ -102,7 +123,6 @@ class SQLiteConversationMemoryTests(unittest.TestCase):
             memory.add_message("session-a", "assistant", "second")
             memory.add_message("session-a", "user", "third")
 
-            # Re-open the store to prove history is persisted to disk.
             reopened = SQLiteConversationMemory(database, max_messages=2)
             messages = reopened.recent_messages("session-a")
 

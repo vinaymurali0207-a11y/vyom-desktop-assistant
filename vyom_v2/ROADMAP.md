@@ -2,22 +2,24 @@
 
 ## Core foundation — implemented
 
-- [x] Define stable request/result contracts.
-- [x] Add an allowlisted action registry.
+- [x] Define stable request/result/command-plan contracts.
+- [x] Add an allowlisted action registry and input validators.
 - [x] Add per-action explicit confirmation gates.
-- [x] Separate deterministic local command routing from AI.
+- [x] Ensure local command parsers cannot execute around the action registry.
 - [x] Add persistent, bounded SQLite conversation history.
 - [x] Add a provider protocol and provider-independent planning layer.
 - [x] Validate structured model output and reject unregistered actions.
 - [x] Add environment-backed model and database settings.
 - [x] Add a Gemini adapter using the Interactions API.
-- [x] Add unit tests for core, memory, configuration, and provider behavior.
+- [x] Add a runtime to coordinate memory, planning, routing, and execution.
+- [x] Bind approval to one pending action; prevent replay and expire approvals.
+- [x] Add Windows CI for unit tests.
 
-## Next: runtime and conversation lifecycle
+## Next: runtime hardening and live provider
 
-- [ ] Wire the brain, memory, provider, and action registry through one runtime.
 - [ ] Add bounded retry and timeout behavior with clear user-facing failures.
 - [ ] Add explicit conversation/session lifecycle and memory-clear controls.
+- [ ] Add structured logging and action audit events without logging secrets.
 - [ ] Test live Gemini connectivity using the developer's local API key.
 
 ## Audio
@@ -42,7 +44,7 @@
 - [ ] Add an opt-in screenshot/vision adapter with explicit capture controls.
 - [ ] Add task planning with a visible plan and approval before consequential
       steps.
-- [ ] Add cancellable execution, timeouts, audit events, and recovery behavior.
+- [ ] Add cancellable execution, timeouts, and recovery behavior.
 - [ ] Add proactive features only after permissions and user controls exist.
 
 ## Release readiness

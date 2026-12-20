@@ -9,18 +9,20 @@ unchanged while V2 is developed and tested in parallel.
 - **Action registry:** only explicitly registered actions can run.
 - **Confirmation gates:** actions marked as requiring approval are blocked
   unless the caller explicitly passes `approved=True` for that execution.
-- **Deterministic command router:** local handlers are separate from the AI
-  provider and receive the original, case-preserved user text.
+- **Command parsing:** local parsers return structured plans; they do not execute
+  desktop operations or bypass the action registry.
 - **Persistent conversation memory:** SQLite storage with per-session history
   limits and session isolation.
 - **Provider-independent brain:** strict JSON planning checks every proposed
   action against the registry. The brain cannot execute actions.
 - **Gemini adapter:** uses Google's Interactions API through the `google-genai`
   SDK and exposes only the provider-neutral `generate(prompt)` interface.
+- **Assistant runtime:** joins memory, local parsing, AI planning, and action
+  execution. It stores approval-required actions and accepts a one-time
+  confirmation bound to the exact pending action.
 - **Environment-backed settings:** API key, model ID, and database location
   are configurable without hard-coding machine-specific paths.
-- **Unit tests:** core and adapter tests run without a microphone or live API
-  key by using fake provider clients.
+- **Windows CI:** core tests run on Python 3.13 on a Windows runner.
 
 ## Setup
 
@@ -46,10 +48,10 @@ python -m unittest discover -s vyom_v2/tests -v
 
 ## Not integrated yet
 
-The V2 core and Gemini adapter are not yet connected to the existing voice
-loop, STT, TTS, or Windows desktop skills. Do not treat the V2 branch as a
-complete daily-use assistant until those adapters are integrated and tested
-on the target Windows machine.
+The V2 runtime and Gemini adapter are not yet connected to microphone input,
+Sarvam/Whisper STT, TTS, or actual Windows desktop skills. The host application
+must also provide a visible approval UI before any confirmation-gated action
+is enabled. Do not treat the V2 branch as a complete daily-use assistant yet.
 
 ## Safety rule
 

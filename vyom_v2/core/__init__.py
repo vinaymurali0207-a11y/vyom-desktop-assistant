@@ -2,9 +2,10 @@
 
 from .action_registry import ActionRegistry
 from .brain import AssistantBrain, AssistantPlan, PlanningError, parse_plan
-from .command_router import CommandRouter
-from .contracts import ActionRequest, ActionResult
+from .command_router import CommandRouter, CommandRoutingError
+from .contracts import ActionRequest, ActionResult, CommandPlan
 from .memory import SQLiteConversationMemory
+from .runtime import AssistantResponse, AssistantRuntime
 
 __all__ = [
     "ActionRegistry",
@@ -12,7 +13,11 @@ __all__ = [
     "ActionResult",
     "AssistantBrain",
     "AssistantPlan",
+    "AssistantResponse",
+    "AssistantRuntime",
+    "CommandPlan",
     "CommandRouter",
+    "CommandRoutingError",
     "PlanningError",
     "SQLiteConversationMemory",
     "parse_plan",

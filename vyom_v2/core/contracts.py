@@ -6,11 +6,7 @@ from typing import Any
 
 @dataclass(frozen=True, slots=True)
 class ActionRequest:
-    """A structured request to execute one registered action.
-
-    The action name is normalized by ActionRegistry. The value is deliberately
-    kept as supplied so commands such as typing preserve capitalization.
-    """
+    """A structured request to execute one registered action."""
 
     name: str
     value: str = ""
@@ -32,3 +28,11 @@ class ActionResult:
     @classmethod
     def fail(cls, message: str, **data: Any) -> "ActionResult":
         return cls(success=False, message=message, data=data)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandPlan:
+    """A deterministic command parse result; it does not execute the action."""
+
+    action: ActionRequest
+    reply: str
