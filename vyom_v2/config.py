@@ -34,9 +34,13 @@ class Settings:
             if local_app_data:
                 data_root = Path(local_app_data) / "Vyom"
             elif os.name == "nt":
-                data_root = Path.home() / "AppData" / "Local" / "Vyom"
+                profile = os.getenv("USERPROFILE")
+                home = Path(profile) if profile else Path.cwd()
+                data_root = home / "AppData" / "Local" / "Vyom"
             else:
-                data_root = Path.home() / ".local" / "share" / "Vyom"
+                home_value = os.getenv("HOME")
+                home = Path(home_value) if home_value else Path.cwd()
+                data_root = home / ".local" / "share" / "Vyom"
             database_path = data_root / "data" / "conversation.sqlite3"
 
         if not model:
