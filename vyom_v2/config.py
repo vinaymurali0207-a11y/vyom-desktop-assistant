@@ -9,6 +9,9 @@ from pathlib import Path
 class Settings:
     gemini_api_key: str | None
     gemini_model: str
+    sarvam_api_key: str | None
+    stt_language_code: str
+    tts_voice: str
     database_path: Path
 
     @classmethod
@@ -23,8 +26,11 @@ class Settings:
         if load_dotenv is not None:
             load_dotenv()
 
-        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        sarvam_key = os.getenv("SARVAM_API_KEY")
         model = os.getenv("VYOM_GEMINI_MODEL", "gemini-3.8-flash").strip()
+        language = os.getenv("VYOM_STT_LANGUAGE", "en-IN").strip()
+        voice = os.getenv("VYOM_TTS_VOICE", "en-US-EmmaMultilingualNeural").strip()
 
         configured_path = os.getenv("VYOM_DB_PATH")
         if configured_path and configured_path.strip():
@@ -45,9 +51,16 @@ class Settings:
 
         if not model:
             raise ValueError("VYOM_GEMINI_MODEL cannot be empty.")
+        if not language:
+            raise ValueError("VYOM_STT_LANGUAGE cannot be empty.")
+        if not voice:
+            raise ValueError("VYOM_TTS_VOICE cannot be empty.")
 
         return cls(
-            gemini_api_key=api_key.strip() if api_key and api_key.strip() else None,
+            gemini_api_key=gemini_key.strip() if gemini_key and gemini_key.strip() else None,
             gemini_model=model,
+            sarvam_api_key=sarvam_key.strip() if sarvam_key and sarvam_key.strip() else None,
+            stt_language_code=language,
+            tts_voice=voice,
             database_path=database_path,
         )

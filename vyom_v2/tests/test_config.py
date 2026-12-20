@@ -19,25 +19,33 @@ class SettingsTests(unittest.TestCase):
 
         self.assertEqual(settings.gemini_model, "gemini-3.8-flash")
         self.assertIsNone(settings.gemini_api_key)
+        self.assertIsNone(settings.sarvam_api_key)
+        self.assertEqual(settings.stt_language_code, "en-IN")
         self.assertEqual(
             settings.database_path,
             Path("C:/Temp/AppData/Local") / "Vyom" / "data" / "conversation.sqlite3",
         )
 
-    def test_api_key_model_and_database_path_are_environment_backed(self) -> None:
+    def test_api_keys_model_audio_and_database_are_environment_backed(self) -> None:
         with patch.dict(
             os.environ,
             {
-                "GEMINI_API_KEY": "  test-key  ",
+                "GEMINI_API_KEY": "  test-gemini-key  ",
+                "SARVAM_API_KEY": " test-sarvam-key ",
                 "VYOM_GEMINI_MODEL": "gemini-custom",
+                "VYOM_STT_LANGUAGE": "te-IN",
+                "VYOM_TTS_VOICE": "en-US-TestNeural",
                 "VYOM_DB_PATH": "C:/Temp/vyom-test.sqlite3",
             },
             clear=True,
         ):
             settings = Settings.from_environment()
 
-        self.assertEqual(settings.gemini_api_key, "test-key")
+        self.assertEqual(settings.gemini_api_key, "test-gemini-key")
+        self.assertEqual(settings.sarvam_api_key, "test-sarvam-key")
         self.assertEqual(settings.gemini_model, "gemini-custom")
+        self.assertEqual(settings.stt_language_code, "te-IN")
+        self.assertEqual(settings.tts_voice, "en-US-TestNeural")
         self.assertEqual(settings.database_path, Path("C:/Temp/vyom-test.sqlite3"))
 
 

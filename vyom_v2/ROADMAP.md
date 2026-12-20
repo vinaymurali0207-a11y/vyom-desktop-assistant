@@ -13,22 +13,18 @@
 - [x] Add a Gemini adapter using the Interactions API.
 - [x] Add a runtime to coordinate memory, planning, routing, and execution.
 - [x] Bind approval to one pending action; prevent replay and expire approvals.
-- [x] Add Windows CI for unit tests.
+- [x] Add microphone recorder, Sarvam Saaras v4 STT, and Edge TTS adapters.
+- [x] Ensure temporary input/output audio files are cleaned up.
+- [x] Add fake-device/provider tests and Windows CI.
 
-## Next: runtime hardening and live provider
+## Next: runnable voice assistant
 
-- [ ] Add bounded retry and timeout behavior with clear user-facing failures.
-- [ ] Add explicit conversation/session lifecycle and memory-clear controls.
-- [ ] Add structured logging and action audit events without logging secrets.
-- [ ] Test live Gemini connectivity using the developer's local API key.
-
-## Audio
-
-- [ ] Extract microphone recording into an audio input adapter.
-- [ ] Add Sarvam STT adapter with safe file handling, HTTP status checks,
-      timeouts, and configurable language.
-- [ ] Add optional Whisper adapter behind the same interface.
-- [ ] Keep TTS behind a provider interface and clean up generated audio files.
+- [ ] Add an application composition root that builds settings, providers,
+      registry, memory, audio adapters, and runtime.
+- [ ] Add a visible console approval flow for confirmation-required actions.
+- [ ] Add clean start/stop handling and user-controlled session lifecycle.
+- [ ] Add bounded timeout/retry behavior and structured logging.
+- [ ] Verify live Gemini and Sarvam API access with the developer's local keys.
 
 ## Desktop skills
 
@@ -50,6 +46,6 @@
 ## Release readiness
 
 - [ ] Add full setup guide and complete dependency manifest.
-- [ ] Add end-to-end tests on Windows 11.
+- [ ] Add end-to-end tests on Windows 11 and the developer's physical devices.
 - [ ] Verify microphone, speakers, browser, clipboard, and window control.
 - [ ] Document data storage, permissions, and how to disable/remove memory.

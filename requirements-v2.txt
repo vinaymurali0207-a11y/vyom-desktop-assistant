@@ -1,3 +1,10 @@
-# Vyom V2 model-provider and environment configuration dependencies
+# Vyom V2 AI provider dependencies
 google-genai>=3.11,<4
+sarvamai>=0.1.50,<0.2
 python-dotenv>=1.0,<2
+
+# Vyom V2 audio input and output dependencies
+sounddevice>=0.5,<1
+soundfile>=0.13,<1
+edge-tts>=7.4,<8
+playsound3>=3,<4
