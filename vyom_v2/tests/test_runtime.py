@@ -49,6 +49,20 @@ class RuntimeTests(unittest.TestCase):
             lambda value: calls.append(value) or ActionResult.ok("Typed."),
             requires_confirmation=True,
         )
+
+        def clear_memory(_: str) -> ActionResult:
+            memory.clear_session("runtime-test")
+            return ActionResult.ok(
+                "Memory cleared.",
+                memory_cleared=True,
+                response_text="Conversation memory cleared.",
+            )
+
+        registry.register(
+            "clear_memory",
+            clear_memory,
+            requires_confirmation=True,
+        )
         brain = FakeBrain(plan)
         runtime = AssistantRuntime(
             brain=brain,
@@ -167,6 +181,28 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(response.reply, "Local command received: Open Chrome")
         self.assertEqual(calls, ["chrome"])
         self.assertEqual(brain.calls, [])
+
+    def test_approved_memory_reset_leaves_session_empty(self) -> None:
+        runtime, _, memory, _, _ = self.build_runtime(
+            AssistantPlan(
+                reply="I can clear stored conversation history.",
+                action=ActionRequest("clear_memory", ""),
+            )
+        )
+        memory.add_message("runtime-test", "user", "old conversation")
+
+        pending = runtime.process_text("clear memory")
+        self.assertTrue(pending.requires_confirmation)
+        self.assertGreater(len(memory.recent_messages("runtime-test")), 0)
+
+        result = runtime.confirm_pending_action(
+            pending.pending_action_id,
+            approved=True,
+        )
+
+        self.assertEqual(result.reply, "Conversation memory cleared.")
+        self.assertTrue(result.action_result.data["memory_cleared"])
+        self.assertEqual(memory.recent_messages("runtime-test"), [])
 
 
 if __name__ == "__main__":

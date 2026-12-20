@@ -113,6 +113,7 @@ def build_application(settings: Settings | None = None) -> VyomApplication:
                 return ActionResult.fail("Could not clear conversation memory.")
             return ActionResult.ok(
                 "Conversation memory cleared.",
+                memory_cleared=True,
                 response_text="Conversation memory cleared. Your next request starts a fresh history.",
             )
 
