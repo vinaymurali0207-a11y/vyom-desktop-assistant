@@ -42,7 +42,7 @@ class ScreenVisionSkill:
         self.temp_dir = Path(temp_dir) if temp_dir is not None else None
 
     def analyze_current_screen(self, value: str = "current screen") -> ActionResult:
-        if value.strip().casefold() != "current screen":
+        if not isinstance(value, str) or value.strip().casefold() != "current screen":
             return ActionResult.fail("Only the current screen can be analyzed.")
 
         image_path: Path | None = None
@@ -71,6 +71,7 @@ class ScreenVisionSkill:
             return ActionResult.ok(
                 "Screen analysis completed.",
                 response_text=description.strip(),
+                sensitive_output=True,
             )
         except Exception:
             return ActionResult.fail(

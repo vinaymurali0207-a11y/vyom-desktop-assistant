@@ -47,10 +47,15 @@ class ClipboardSkill:
         except Exception:
             return ActionResult.fail("Could not read the clipboard.")
         if not isinstance(content, str) or not content:
-            return ActionResult.ok("The clipboard is empty.", response_text="The clipboard is empty.")
+            return ActionResult.ok(
+                "The clipboard is empty.",
+                response_text="The clipboard is empty.",
+                sensitive_output=True,
+            )
         clipped = content[:3000]
         return ActionResult.ok(
             "Read the clipboard.",
             response_text=f"The clipboard contains: {clipped}",
             truncated=len(content) > len(clipped),
+            sensitive_output=True,
         )

@@ -63,6 +63,24 @@ class RuntimeTests(unittest.TestCase):
             clear_memory,
             requires_confirmation=True,
         )
+        registry.register(
+            "read_clipboard",
+            lambda _: ActionResult.ok(
+                "Clipboard read.",
+                response_text="The clipboard contains: secret-value",
+                sensitive_output=True,
+            ),
+            requires_confirmation=True,
+        )
+        registry.register(
+            "analyze_screen",
+            lambda _: ActionResult.ok(
+                "Screen analyzed.",
+                response_text="The screen shows private account details.",
+                sensitive_output=True,
+            ),
+            requires_confirmation=True,
+        )
         brain = FakeBrain(plan)
         runtime = AssistantRuntime(
             brain=brain,
@@ -203,6 +221,40 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.reply, "Conversation memory cleared.")
         self.assertTrue(result.action_result.data["memory_cleared"])
         self.assertEqual(memory.recent_messages("runtime-test"), [])
+
+    def test_clipboard_content_is_returned_but_not_persisted(self) -> None:
+        runtime, _, memory, _, _ = self.build_runtime(
+            AssistantPlan(
+                reply="I can read the clipboard.",
+                action=ActionRequest("read_clipboard", ""),
+            )
+        )
+        pending = runtime.process_text("read clipboard")
+        result = runtime.confirm_pending_action(
+            pending.pending_action_id,
+            approved=True,
+        )
+
+        self.assertIn("secret-value", result.reply)
+        persisted = "\n".join(item["content"] for item in memory.recent_messages("runtime-test"))
+        self.assertNotIn("secret-value", persisted)
+
+    def test_screen_description_is_returned_but_not_persisted(self) -> None:
+        runtime, _, memory, _, _ = self.build_runtime(
+            AssistantPlan(
+                reply="I can analyze the screen.",
+                action=ActionRequest("analyze_screen", "current screen"),
+            )
+        )
+        pending = runtime.process_text("describe my screen")
+        result = runtime.confirm_pending_action(
+            pending.pending_action_id,
+            approved=True,
+        )
+
+        self.assertIn("private account details", result.reply)
+        persisted = "\n".join(item["content"] for item in memory.recent_messages("runtime-test"))
+        self.assertNotIn("private account details", persisted)
 
 
 if __name__ == "__main__":

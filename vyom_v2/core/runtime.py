@@ -148,7 +148,8 @@ class AssistantRuntime:
             reply = plan.reply if result.success else result.message
             if result.success and isinstance(result.data.get("response_text"), str):
                 reply = result.data["response_text"]
-            self._memory.add_message(self._session_id, "assistant", reply)
+            if not self._is_sensitive_output(result):
+                self._memory.add_message(self._session_id, "assistant", reply)
             return AssistantResponse(reply=reply, action_result=result)
 
     def confirm_pending_action(
@@ -200,12 +201,22 @@ class AssistantRuntime:
             if result.success and isinstance(result.data.get("response_text"), str):
                 reply = result.data["response_text"]
 
-            # A memory-reset handler clears its own session and marks the result.
-            # Do not immediately repopulate the cleared database with this reply.
-            if not (result.success and result.data.get("memory_cleared") is True):
+            # Memory reset clears its session; sensitive output is returned to
+            # the caller but not copied into persistent conversation history.
+            if not self._is_sensitive_output(result):
                 self._memory.add_message(self._session_id, "assistant", reply)
 
             return AssistantResponse(reply=reply, action_result=result)
+
+    @staticmethod
+    def _is_sensitive_output(result: ActionResult) -> bool:
+        return (
+            result.success
+            and (
+                result.data.get("memory_cleared") is True
+                or result.data.get("sensitive_output") is True
+            )
+        )
 
     def _expire_pending(self) -> None:
         if self._pending is not None and monotonic() > self._pending.expires_at:
