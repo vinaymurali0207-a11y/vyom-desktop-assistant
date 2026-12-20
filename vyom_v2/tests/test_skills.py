@@ -34,6 +34,10 @@ class ParserTests(unittest.TestCase):
     def test_exact_stop_detection_is_not_a_substring_rule(self):
         self.assertIsNone(self.parser("please don't stop the music"))
 
+    def test_clear_memory_command_is_a_structured_action(self):
+        plan = self.parser("clear memory")
+        self.assertEqual(plan.action.name, "clear_memory")
+
 
 class FakePyAutoGUI:
     def __init__(self):
@@ -69,7 +73,6 @@ class SkillTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual(launched, [])
 
-        # Patch executable resolution so this test is independent of installed apps.
         launcher._candidates = lambda app: ["notepad.exe"]
         with patch("vyom_v2.skills.apps.shutil.which", return_value="notepad.exe"):
             result = launcher.open("notepad")

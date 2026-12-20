@@ -1,4 +1,4 @@
-name: Vyom V2 core tests
+name: Vyom V2 Windows validation
 
 on:
   push:
@@ -6,17 +6,20 @@ on:
       - v2-foundation
     paths:
       - "vyom_v2/**"
+      - "requirements-v2.txt"
       - ".gitignore"
       - ".github/workflows/vyom-v2-tests.yml"
   pull_request:
     paths:
       - "vyom_v2/**"
+      - "requirements-v2.txt"
       - ".github/workflows/vyom-v2-tests.yml"
 
 jobs:
-  core-tests:
-    name: Python core tests (Windows)
+  windows-validation:
+    name: Dependencies and tests (Windows / Python 3.13)
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -25,6 +28,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+
+      - name: Install V2 dependencies
+        run: python -m pip install -r requirements-v2.txt
+
+      - name: Verify provider and desktop imports
+        run: python -c "import google.genai, sarvamai, sounddevice, soundfile, edge_tts, playsound3, pyautogui, pyperclip"
 
       - name: Run V2 unit tests
         run: python -m unittest discover -s vyom_v2/tests -v

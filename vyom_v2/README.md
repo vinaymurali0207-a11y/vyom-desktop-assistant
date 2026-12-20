@@ -1,48 +1,68 @@
-# Vyom V2 — Voice and Desktop Foundation
+# Vyom V2 — Voice and Desktop Assistant
 
-Vyom V2 is a modular Windows desktop assistant. The existing root-level V1 files
-remain unchanged while V2 is developed and verified in parallel.
+Vyom V2 is a modular Windows desktop assistant. The old root-level V1 scripts
+remain available for reference; V2 lives under `vyom_v2/`.
 
-## Implemented
+## Current capabilities
 
-- Explicit action allowlist and per-action approval gates.
-- Provider-independent Gemini planning with strict JSON validation.
-- Persistent SQLite conversation memory with bounded per-session history.
-- Push-to-talk audio capture (5 seconds, 16 kHz mono PCM WAV).
-- Sarvam Saaras v4 speech recognition and configurable language.
-- Edge TTS speech output using temporary MP3 files.
-- Allowlisted desktop skills for apps, websites, web search, typing, clipboard,
-  screenshots, and common window shortcuts.
-- Deterministic local command parsing that preserves case-sensitive text.
-- Console approval before actions that type, paste, search externally, capture
-  screenshots, read the clipboard, or close a window.
-- Windows CI tests using fake API clients and fake desktop devices.
+- Gemini-based planning through a provider-independent brain.
+- Persistent SQLite conversation history, with an approval-protected memory reset.
+- Push-to-talk microphone recording and Sarvam Saaras v4 speech recognition.
+- Microsoft Edge neural TTS for spoken responses.
+- Allowlisted desktop actions: open Chrome/VS Code/Notepad/Calculator, open Google
+  or YouTube, search the web, type text, clipboard operations, screenshots, and
+  common window shortcuts.
+- Explicit approval before typing, pasting, reading clipboard contents, opening
+  websites/searching externally, capturing screenshots, deleting text, closing
+  windows, or clearing memory.
+- A console entry point and Windows CI that installs all V2 dependencies.
 
-## Setup
+The model cannot run arbitrary PowerShell, shell commands, Python, or unrestricted
+file-system operations.
 
-From the repository root, using Python 3.10 or newer:
+## Setup on Windows
+
+Use Python 3.10 or newer. From the repository root:
 
 ```powershell
 python -m pip install -r requirements-v2.txt
 Copy-Item .env.example .env
 ```
 
-Edit `.env` and add your own Gemini and Sarvam API keys. Never commit the
-real `.env` file.
+Edit `.env` and add your own Gemini and Sarvam API keys. Never commit that file.
 
-For English use `VYOM_STT_LANGUAGE=en-IN`; for Telugu use `te-IN`; use
-`unknown` for automatic language detection. Change `VYOM_TTS_VOICE` to
-select another Edge neural voice.
+Useful settings:
 
-## Start Vyom V2
+| Setting | Default | Purpose |
+|---|---|---|
+| `VYOM_GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model |
+| `VYOM_STT_LANGUAGE` | `en-IN` | STT language; use `te-IN` for Telugu or `unknown` for detection |
+| `VYOM_TTS_VOICE` | `en-US-EmmaMultilingualNeural` | Edge TTS voice |
+| `VYOM_RECORD_SECONDS` | `5` | Push-to-talk recording duration (max 30 seconds) |
+| `VYOM_DB_PATH` | user-data default | Optional SQLite path override |
+
+## Run
 
 ```powershell
 python -m vyom_v2
 ```
 
-Press Enter to record a 5-second command. Say an exact exit phrase such as
-"stop Vyom" to quit. Actions that need approval are shown in the console and
-must be approved with `y`; anything else is cancelled.
+Press Enter to record a command. Type `q` to exit the console loop. When Vyom
+proposes an action that needs approval, the console displays the exact action
+and value; only entering `y` or `yes` approves it. Anything else cancels.
+
+Supported local examples:
+
+- `open chrome`
+- `search for Python 3.13`
+- `type Hello Vinay!`
+- `take a screenshot`
+- `read clipboard`
+- `clear memory`
+- `stop Vyom`
+
+The parser preserves the original case of dictated text. The exit phrase must
+match exactly; words such as "stop" inside an ordinary sentence do not close Vyom.
 
 ## Tests
 
@@ -50,13 +70,24 @@ must be approved with `y`; anything else is cancelled.
 python -m unittest discover -s vyom_v2/tests -v
 ```
 
-The unit tests do not access live APIs, the physical microphone, or the real
-desktop. You must still test the real microphone, speakers, display scaling,
-active-window behavior, and installed app paths on your Windows machine.
+Windows CI installs all V2 requirements, checks provider/desktop imports, and
+runs the unit tests. Tests use fake providers and fake desktop devices, so they
+do not consume API quota or touch the real microphone.
 
-## Not complete yet
+## Data and privacy
 
-Vision, screenshot interpretation, multi-step planning, cancellable tasks,
-persistent user preferences, and proactive behavior are not implemented.
-Do not give the model arbitrary shell, Python, PowerShell, or unrestricted
-file-system access.
+Conversation history is stored in a local SQLite file under the current user's
+application-data directory by default. It is not encrypted. Use the explicit
+`clear memory` command and approve it to remove the stored conversation
+history for the current session. API keys belong only in the local `.env` file.
+
+Microphone recordings and generated TTS MP3 files are temporary and are
+deleted after processing or playback. A screenshot is saved to the user's
+Pictures/Screenshots folder and is not automatically uploaded to Gemini.
+
+## Not yet implemented
+
+Vision-based screen understanding, multi-step autonomous planning, wake-word
+detection, voice activity detection, proactive background behavior, and live
+hardware verification remain future work. Current input is push-to-talk,
+not continuous listening.
