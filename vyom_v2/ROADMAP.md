@@ -9,15 +9,16 @@
 - [x] Add persistent, bounded SQLite conversation history.
 - [x] Add a provider protocol and provider-independent planning layer.
 - [x] Validate structured model output and reject unregistered actions.
-- [x] Add unit tests for core safety, memory, and planning behavior.
+- [x] Add environment-backed model and database settings.
+- [x] Add a Gemini adapter using the Interactions API.
+- [x] Add unit tests for core, memory, configuration, and provider behavior.
 
-## Next: connect a real model provider
+## Next: runtime and conversation lifecycle
 
-- [ ] Add a Gemini adapter behind the provider protocol.
-- [ ] Move model names, API key, timeouts, and generation settings to
-      configuration/environment variables.
-- [ ] Add provider retry/fallback policy without hiding hard failures.
-- [ ] Wire the brain to memory and the action registry through one runtime.
+- [ ] Wire the brain, memory, provider, and action registry through one runtime.
+- [ ] Add bounded retry and timeout behavior with clear user-facing failures.
+- [ ] Add explicit conversation/session lifecycle and memory-clear controls.
+- [ ] Test live Gemini connectivity using the developer's local API key.
 
 ## Audio
 
@@ -46,7 +47,7 @@
 
 ## Release readiness
 
-- [ ] Add dependency manifest and setup guide for the full application.
+- [ ] Add full setup guide and complete dependency manifest.
 - [ ] Add end-to-end tests on Windows 11.
 - [ ] Verify microphone, speakers, browser, clipboard, and window control.
 - [ ] Document data storage, permissions, and how to disable/remove memory.
