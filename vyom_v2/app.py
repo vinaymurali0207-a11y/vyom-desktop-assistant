@@ -23,6 +23,7 @@ from vyom_v2.skills.clipboard import ClipboardSkill
 from vyom_v2.skills.command_parser import DesktopCommandParser
 from vyom_v2.skills.screenshot import ScreenshotSkill
 from vyom_v2.skills.typing import TypingSkill
+from vyom_v2.skills.vision import ScreenVisionSkill
 from vyom_v2.skills.windows import WindowSkill
 
 
@@ -63,6 +64,7 @@ def build_application(settings: Settings | None = None) -> VyomApplication:
         clipboard = ClipboardSkill()
         windows = WindowSkill()
         screenshots = ScreenshotSkill()
+        vision = ScreenVisionSkill(gemini)
         memory = SQLiteConversationMemory(settings.database_path)
 
         registry = ActionRegistry()
@@ -93,6 +95,12 @@ def build_application(settings: Settings | None = None) -> VyomApplication:
         registry.register("paste_clipboard", clipboard.paste, requires_confirmation=True)
         registry.register("read_clipboard", clipboard.read, requires_confirmation=True)
         registry.register("take_screenshot", screenshots.take_screenshot, requires_confirmation=True)
+        registry.register(
+            "analyze_screen",
+            vision.analyze_current_screen,
+            requires_confirmation=True,
+            validator=lambda value: value.strip().casefold() == "current screen",
+        )
         registry.register("new_tab", windows.new_tab)
         registry.register("new_window", windows.new_window)
         registry.register("switch_window", windows.switch_window)
@@ -178,6 +186,8 @@ def run_console(application: VyomApplication) -> None:
                 request = response.pending_action
                 print(f"Vyom: {response.reply}")
                 print(f"Proposed action: {request.name} | value: {request.value!r}")
+                if request.name == "analyze_screen":
+                    print("Privacy notice: a temporary screenshot will be sent to Gemini for analysis, then deleted.")
                 try:
                     approval = input("Approve this exact action? [y/N]: ").strip().casefold()
                 except (EOFError, KeyboardInterrupt):

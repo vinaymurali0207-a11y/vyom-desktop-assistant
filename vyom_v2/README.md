@@ -1,4 +1,4 @@
-# Vyom V2 — Voice and Desktop Assistant
+# Vyom V2 — Voice, Desktop, and Opt-in Vision
 
 Vyom V2 is a modular Windows desktop assistant. The old root-level V1 scripts
 remain available for reference; V2 lives under `vyom_v2/`.
@@ -9,13 +9,12 @@ remain available for reference; V2 lives under `vyom_v2/`.
 - Persistent SQLite conversation history, with an approval-protected memory reset.
 - Push-to-talk microphone recording and Sarvam Saaras v4 speech recognition.
 - Microsoft Edge neural TTS for spoken responses.
-- Allowlisted desktop actions: open Chrome/VS Code/Notepad/Calculator, open Google
-  or YouTube, search the web, type text, clipboard operations, screenshots, and
-  common window shortcuts.
-- Explicit approval before typing, pasting, reading clipboard contents, opening
-  websites/searching externally, capturing screenshots, deleting text, closing
-  windows, or clearing memory.
-- A console entry point and Windows CI that installs all V2 dependencies.
+- Allowlisted desktop actions: open approved apps/sites, search the web, type
+  text, clipboard operations, screenshots, and common window shortcuts.
+- Opt-in screen analysis: a temporary screenshot is sent to Gemini only after
+  the console clearly tells the user and receives approval. The image is deleted
+  after analysis. Text visible on the screen is treated as untrusted content.
+- Windows CI installs all V2 dependencies and runs the unit tests.
 
 The model cannot run arbitrary PowerShell, shell commands, Python, or unrestricted
 file-system operations.
@@ -47,22 +46,12 @@ Useful settings:
 python -m vyom_v2
 ```
 
-Press Enter to record a command. Type `q` to exit the console loop. When Vyom
-proposes an action that needs approval, the console displays the exact action
-and value; only entering `y` or `yes` approves it. Anything else cancels.
+Press Enter to record a command. Type `q` to exit. When Vyom proposes an action
+that needs approval, the console displays the exact action and value; only
+entering `y` or `yes` approves it. Anything else cancels.
 
-Supported local examples:
-
-- `open chrome`
-- `search for Python 3.13`
-- `type Hello Vinay!`
-- `take a screenshot`
-- `read clipboard`
-- `clear memory`
-- `stop Vyom`
-
-The parser preserves the original case of dictated text. The exit phrase must
-match exactly; words such as "stop" inside an ordinary sentence do not close Vyom.
+Examples: `open chrome`, `search for Python 3.13`, `type Hello Vinay!`,
+`take a screenshot`, `describe my screen`, `read clipboard`, `clear memory`.
 
 ## Tests
 
@@ -70,24 +59,22 @@ match exactly; words such as "stop" inside an ordinary sentence do not close Vyo
 python -m unittest discover -s vyom_v2/tests -v
 ```
 
-Windows CI installs all V2 requirements, checks provider/desktop imports, and
-runs the unit tests. Tests use fake providers and fake desktop devices, so they
-do not consume API quota or touch the real microphone.
+Tests use fake providers and fake desktop devices, so they do not consume API
+quota or touch the real microphone.
 
 ## Data and privacy
 
-Conversation history is stored in a local SQLite file under the current user's
+Conversation history is stored in a local SQLite file under the user's
 application-data directory by default. It is not encrypted. Use the explicit
-`clear memory` command and approve it to remove the stored conversation
-history for the current session. API keys belong only in the local `.env` file.
+`clear memory` command and approve it to remove the stored conversation history.
 
-Microphone recordings and generated TTS MP3 files are temporary and are
-deleted after processing or playback. A screenshot is saved to the user's
-Pictures/Screenshots folder and is not automatically uploaded to Gemini.
+Microphone recordings, generated TTS MP3 files, and the temporary screenshot
+used for screen analysis are deleted after processing. The explicit screenshot
+command saves a permanent image in Pictures/Screenshots. A screen-analysis
+request sends the screenshot to Gemini; the user must approve this first.
 
 ## Not yet implemented
 
-Vision-based screen understanding, multi-step autonomous planning, wake-word
-detection, voice activity detection, proactive background behavior, and live
-hardware verification remain future work. Current input is push-to-talk,
-not continuous listening.
+Wake-word detection, continuous voice activity detection, multi-step autonomous
+planning, proactive background behavior, and full physical-device verification
+remain future work.

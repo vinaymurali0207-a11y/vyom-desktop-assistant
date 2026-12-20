@@ -1,5 +1,7 @@
-"""Gemini adapter tests use a fake client; they do not call Google services."""
+"""Gemini adapter tests use fake clients; they do not call Google services."""
 
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 
@@ -20,9 +22,20 @@ class FakeInteractions:
         return SimpleNamespace(output_text=self.output_text)
 
 
+class FakeModels:
+    def __init__(self, text="A visible desktop.") -> None:
+        self.text = text
+        self.arguments = None
+
+    def generate_content(self, **kwargs):
+        self.arguments = kwargs
+        return SimpleNamespace(text=self.text)
+
+
 class FakeClient:
     def __init__(self, output_text: str = '{"action":"none","value":"","reply":"Hi"}') -> None:
         self.interactions = FakeInteractions(output_text)
+        self.models = FakeModels()
         self.closed = False
 
     def close(self) -> None:
@@ -87,6 +100,35 @@ class GeminiProviderTests(unittest.TestCase):
         with self.assertRaises(ApiError):
             provider.generate("Do not retry.")
         self.assertEqual(sleeps, [])
+
+    def test_image_analysis_uses_bytes_and_returns_text(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "screen.png"
+            path.write_bytes(b"png-bytes")
+            client = FakeClient()
+            provider = GeminiProvider(api_key=None, client=client)
+            parts = []
+
+            result = provider.analyze_image(
+                path,
+                "Describe this screen.",
+                image_part_factory=lambda data, mime: parts.append((data, mime)) or "image-part",
+            )
+
+            self.assertEqual(result, "A visible desktop.")
+            self.assertEqual(parts, [(b"png-bytes", "image/png")])
+            self.assertEqual(
+                client.models.arguments["contents"],
+                ["Describe this screen.", "image-part"],
+            )
+
+    def test_image_analysis_rejects_unsupported_file_types(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "secret.txt"
+            path.write_text("not an image")
+            provider = GeminiProvider(api_key=None, client=FakeClient())
+            with self.assertRaises(ValueError):
+                provider.analyze_image(path, "Describe it.")
 
     def test_empty_response_is_reported(self) -> None:
         provider = GeminiProvider(api_key=None, client=FakeClient(" "))

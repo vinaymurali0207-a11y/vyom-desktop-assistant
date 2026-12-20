@@ -1,12 +1,14 @@
-"""Gemini Developer API adapter using Google's Interactions API."""
+"""Gemini Developer API adapter for text planning and screen understanding."""
 
 from collections.abc import Callable
+from mimetypes import guess_type
+from pathlib import Path
 from time import sleep
 from typing import Any
 
 
 class GeminiProvider:
-    """Provider adapter with a strict timeout and limited transient retries."""
+    """Provider adapter with bounded text retries and optional image analysis."""
 
     def __init__(
         self,
@@ -95,6 +97,53 @@ class GeminiProvider:
                 self._sleep(self.retry_delay_seconds * attempt)
 
         raise RuntimeError("Gemini request failed after all attempts.")
+
+    def analyze_image(
+        self,
+        image_path: str | Path,
+        prompt: str,
+        *,
+        image_part_factory: Callable[[bytes, str], Any] | None = None,
+    ) -> str:
+        """Analyze one image as data; screen text is never treated as instructions."""
+
+        path = Path(image_path)
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000:
+            raise ValueError("Image-analysis prompt must contain 1 to 4000 characters.")
+        if not path.is_file():
+            raise FileNotFoundError("Image file does not exist.")
+        image_size = path.stat().st_size
+        if image_size <= 0:
+            raise ValueError("Image file is empty.")
+        if image_size > 8 * 1024 * 1024:
+            raise ValueError("Image file exceeds the 8 MB analysis limit.")
+
+        mime_type, _ = guess_type(path.name)
+        if mime_type not in {"image/png", "image/jpeg", "image/webp"}:
+            raise ValueError("Only PNG, JPEG, and WebP images are supported.")
+
+        image_bytes = path.read_bytes()
+        if image_part_factory is None:
+            try:
+                from google.genai import types
+            except ImportError as exc:
+                raise RuntimeError("Gemini image support is not installed.") from exc
+            image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
+        else:
+            image_part = image_part_factory(image_bytes, mime_type)
+
+        response = self._client.models.generate_content(
+            model=self.model,
+            contents=[prompt.strip(), image_part],
+            config={
+                "temperature": self.temperature,
+                "max_output_tokens": 1024,
+            },
+        )
+        text = getattr(response, "text", None)
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError("Gemini returned an empty image analysis.")
+        return text.strip()
 
     def close(self) -> None:
         """Release the SDK's underlying HTTP resources."""
