@@ -1,22 +1,23 @@
 # Vyom V2 Roadmap
 
-## Foundation — in progress
+## Core foundation — implemented
 
 - [x] Define stable request/result contracts.
 - [x] Add an allowlisted action registry.
 - [x] Add per-action explicit confirmation gates.
 - [x] Separate deterministic local command routing from AI.
 - [x] Add persistent, bounded SQLite conversation history.
-- [x] Add unit tests for the core safety and memory behavior.
+- [x] Add a provider protocol and provider-independent planning layer.
+- [x] Validate structured model output and reject unregistered actions.
+- [x] Add unit tests for core safety, memory, and planning behavior.
 
-## Next: assistant brain and provider boundary
+## Next: connect a real model provider
 
-- [ ] Define a provider protocol so Gemini can be replaced without rewriting
-      the runtime.
-- [ ] Parse structured model output defensively; reject unknown action names,
-      malformed arguments, and free-form executable instructions.
-- [ ] Add retry, timeout, fallback, and clear user-facing error handling.
-- [ ] Keep model planning separate from action execution.
+- [ ] Add a Gemini adapter behind the provider protocol.
+- [ ] Move model names, API key, timeouts, and generation settings to
+      configuration/environment variables.
+- [ ] Add provider retry/fallback policy without hiding hard failures.
+- [ ] Wire the brain to memory and the action registry through one runtime.
 
 ## Audio
 
