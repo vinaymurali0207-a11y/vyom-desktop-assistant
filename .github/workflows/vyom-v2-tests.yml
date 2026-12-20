@@ -1,0 +1,30 @@
+name: Vyom V2 core tests
+
+on:
+  push:
+    branches:
+      - v2-foundation
+    paths:
+      - "vyom_v2/**"
+      - ".gitignore"
+      - ".github/workflows/vyom-v2-tests.yml"
+  pull_request:
+    paths:
+      - "vyom_v2/**"
+      - ".github/workflows/vyom-v2-tests.yml"
+
+jobs:
+  core-tests:
+    name: Python core tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run V2 unit tests
+        run: python -m unittest discover -s vyom_v2/tests -v
