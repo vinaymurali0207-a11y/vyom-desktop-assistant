@@ -13,6 +13,7 @@ from vyom_v2.core import (
     CommandRouter,
     SQLiteConversationMemory,
 )
+from vyom_v2.core.contracts import ActionResult
 from vyom_v2.providers.edge_tts import EdgeTTSProvider
 from vyom_v2.providers.gemini import GeminiProvider
 from vyom_v2.providers.sarvam import SarvamSTTProvider
@@ -62,6 +63,7 @@ def build_application(settings: Settings | None = None) -> VyomApplication:
         clipboard = ClipboardSkill()
         windows = WindowSkill()
         screenshots = ScreenshotSkill()
+        memory = SQLiteConversationMemory(settings.database_path)
 
         registry = ActionRegistry()
         registry.register(
@@ -95,11 +97,22 @@ def build_application(settings: Settings | None = None) -> VyomApplication:
         registry.register("new_window", windows.new_window)
         registry.register("switch_window", windows.switch_window)
         registry.register("close_window", windows.close_window, requires_confirmation=True)
+
+        def clear_memory(_: str) -> ActionResult:
+            try:
+                memory.clear_session("default")
+            except Exception:
+                return ActionResult.fail("Could not clear conversation memory.")
+            return ActionResult.ok(
+                "Conversation memory cleared.",
+                response_text="Conversation memory cleared. Your next request starts a fresh history.",
+            )
+
+        registry.register("clear_memory", clear_memory, requires_confirmation=True)
         registry.register("minimize_window", windows.minimize_window)
         registry.register("maximize_window", windows.maximize_window)
 
         brain = AssistantBrain(gemini, registry)
-        memory = SQLiteConversationMemory(settings.database_path)
         command_router = CommandRouter([DesktopCommandParser()])
         runtime = AssistantRuntime(
             brain=brain,
@@ -108,7 +121,7 @@ def build_application(settings: Settings | None = None) -> VyomApplication:
             command_router=command_router,
         )
         voice_input = VoiceInput(
-            MicrophoneRecorder(duration_seconds=5),
+            MicrophoneRecorder(duration_seconds=settings.recording_duration_seconds),
             sarvam,
         )
         return VyomApplication(
@@ -126,7 +139,7 @@ def run_console(application: VyomApplication) -> None:
     """Run an explicit push-to-talk and approval loop in the terminal."""
 
     print("\nVyom V2 is ready.")
-    print("Press Enter to record a 5-second command, or type q to quit.\n")
+    print("Press Enter to record a short command, or type q to quit.\n")
 
     try:
         while True:
@@ -177,8 +190,8 @@ def run_console(application: VyomApplication) -> None:
             else:
                 reply = response.reply
 
-            if response.action_result and response.action_result.data.get("response_text"):
-                reply = str(response.action_result.data["response_text"])
+            if not response.requires_confirmation and response.action_result:
+                reply = str(response.action_result.data.get("response_text", reply))
 
             print(f"Vyom: {reply}\n")
             try:

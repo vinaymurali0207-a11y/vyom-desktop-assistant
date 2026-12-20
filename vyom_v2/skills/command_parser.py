@@ -68,6 +68,9 @@ class DesktopCommandParser:
             "close": ("close_window", "", "I can close the active window."),
             "minimize": ("minimize_window", "", "I can minimize the active window."),
             "maximize": ("maximize_window", "", "I can maximize the active window."),
+            "clear memory": ("clear_memory", "", "I can clear stored conversation history."),
+            "forget conversation": ("clear_memory", "", "I can clear stored conversation history."),
+            "reset conversation": ("clear_memory", "", "I can clear stored conversation history."),
         }
         match = exact_commands.get(lowered)
         if match:

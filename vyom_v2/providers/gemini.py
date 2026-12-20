@@ -1,10 +1,12 @@
 """Gemini Developer API adapter using Google's Interactions API."""
 
+from collections.abc import Callable
+from time import sleep
 from typing import Any
 
 
 class GeminiProvider:
-    """Implement the provider protocol without leaking SDK types into the core."""
+    """Provider adapter with a strict timeout and limited transient retries."""
 
     def __init__(
         self,
@@ -13,14 +15,24 @@ class GeminiProvider:
         model: str = "gemini-3.8-flash",
         temperature: float = 0.2,
         max_output_tokens: int = 512,
+        timeout_seconds: float = 30.0,
+        max_attempts: int = 2,
+        retry_delay_seconds: float = 0.5,
         client: Any | None = None,
+        sleeper: Callable[[float], None] = sleep,
     ) -> None:
         if not isinstance(model, str) or not model.strip():
             raise ValueError("A Gemini model ID must be provided.")
         if not 0.0 <= temperature <= 2.0:
             raise ValueError("temperature must be between 0.0 and 2.0.")
-        if isinstance(max_output_tokens, bool) or max_output_tokens < 1:
+        if isinstance(max_output_tokens, bool) or not isinstance(max_output_tokens, int) or max_output_tokens < 1:
             raise ValueError("max_output_tokens must be a positive integer.")
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive.")
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or not 1 <= max_attempts <= 3:
+            raise ValueError("max_attempts must be between 1 and 3.")
+        if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, (int, float)) or retry_delay_seconds < 0:
+            raise ValueError("retry_delay_seconds cannot be negative.")
 
         if client is None:
             if not isinstance(api_key, str) or not api_key.strip():
@@ -40,23 +52,49 @@ class GeminiProvider:
         self.model = model.strip()
         self.temperature = temperature
         self.max_output_tokens = max_output_tokens
+        self.timeout_seconds = float(timeout_seconds)
+        self.max_attempts = max_attempts
+        self.retry_delay_seconds = float(retry_delay_seconds)
+        self._sleep = sleeper
+
+    @staticmethod
+    def _is_retryable(error: Exception) -> bool:
+        if isinstance(error, (TimeoutError, ConnectionError)):
+            return True
+        code = getattr(error, "code", None)
+        try:
+            status_code = int(code)
+        except (TypeError, ValueError):
+            return False
+        return status_code in {408, 429} or 500 <= status_code <= 599
 
     def generate(self, prompt: str) -> str:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("prompt must be a non-empty string.")
 
-        interaction = self._client.interactions.create(
-            model=self.model,
-            input=prompt,
-            generation_config={
+        arguments = {
+            "model": self.model,
+            "input": prompt,
+            "generation_config": {
                 "temperature": self.temperature,
                 "max_output_tokens": self.max_output_tokens,
             },
-        )
-        output_text = getattr(interaction, "output_text", None)
-        if not isinstance(output_text, str) or not output_text.strip():
-            raise RuntimeError("Gemini returned an empty text response.")
-        return output_text.strip()
+            "timeout": self.timeout_seconds,
+        }
+
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                interaction = self._client.interactions.create(**arguments)
+                output_text = getattr(interaction, "output_text", None)
+                if not isinstance(output_text, str) or not output_text.strip():
+                    raise RuntimeError("Gemini returned an empty text response.")
+                return output_text.strip()
+            except Exception as exc:
+                if attempt >= self.max_attempts or not self._is_retryable(exc):
+                    raise
+                self._sleep(self.retry_delay_seconds * attempt)
+
+        raise RuntimeError("Gemini request failed after all attempts.")
 
     def close(self) -> None:
         """Release the SDK's underlying HTTP resources."""

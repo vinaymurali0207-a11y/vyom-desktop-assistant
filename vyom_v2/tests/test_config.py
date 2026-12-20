@@ -21,6 +21,7 @@ class SettingsTests(unittest.TestCase):
         self.assertIsNone(settings.gemini_api_key)
         self.assertIsNone(settings.sarvam_api_key)
         self.assertEqual(settings.stt_language_code, "en-IN")
+        self.assertEqual(settings.recording_duration_seconds, 5.0)
         self.assertEqual(
             settings.database_path,
             Path("C:/Temp/AppData/Local") / "Vyom" / "data" / "conversation.sqlite3",
@@ -35,6 +36,7 @@ class SettingsTests(unittest.TestCase):
                 "VYOM_GEMINI_MODEL": "gemini-custom",
                 "VYOM_STT_LANGUAGE": "te-IN",
                 "VYOM_TTS_VOICE": "en-US-TestNeural",
+                "VYOM_RECORD_SECONDS": "3.5",
                 "VYOM_DB_PATH": "C:/Temp/vyom-test.sqlite3",
             },
             clear=True,
@@ -46,7 +48,15 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.gemini_model, "gemini-custom")
         self.assertEqual(settings.stt_language_code, "te-IN")
         self.assertEqual(settings.tts_voice, "en-US-TestNeural")
+        self.assertEqual(settings.recording_duration_seconds, 3.5)
         self.assertEqual(settings.database_path, Path("C:/Temp/vyom-test.sqlite3"))
+
+    def test_recording_duration_outside_sarvam_limit_is_rejected(self) -> None:
+        for duration in ("0", "30.1", "-1", "invalid"):
+            with self.subTest(duration=duration):
+                with patch.dict(os.environ, {"VYOM_RECORD_SECONDS": duration}, clear=True):
+                    with self.assertRaises(ValueError):
+                        Settings.from_environment()
 
 
 if __name__ == "__main__":

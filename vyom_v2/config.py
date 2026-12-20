@@ -12,6 +12,7 @@ class Settings:
     sarvam_api_key: str | None
     stt_language_code: str
     tts_voice: str
+    recording_duration_seconds: float
     database_path: Path
 
     @classmethod
@@ -31,6 +32,10 @@ class Settings:
         model = os.getenv("VYOM_GEMINI_MODEL", "gemini-3.8-flash").strip()
         language = os.getenv("VYOM_STT_LANGUAGE", "en-IN").strip()
         voice = os.getenv("VYOM_TTS_VOICE", "en-US-EmmaMultilingualNeural").strip()
+        try:
+            recording_seconds = float(os.getenv("VYOM_RECORD_SECONDS", "5"))
+        except ValueError as exc:
+            raise ValueError("VYOM_RECORD_SECONDS must be a number.") from exc
 
         configured_path = os.getenv("VYOM_DB_PATH")
         if configured_path and configured_path.strip():
@@ -55,6 +60,8 @@ class Settings:
             raise ValueError("VYOM_STT_LANGUAGE cannot be empty.")
         if not voice:
             raise ValueError("VYOM_TTS_VOICE cannot be empty.")
+        if not 0 < recording_seconds <= 30:
+            raise ValueError("VYOM_RECORD_SECONDS must be greater than 0 and at most 30.")
 
         return cls(
             gemini_api_key=gemini_key.strip() if gemini_key and gemini_key.strip() else None,
@@ -62,5 +69,6 @@ class Settings:
             sarvam_api_key=sarvam_key.strip() if sarvam_key and sarvam_key.strip() else None,
             stt_language_code=language,
             tts_voice=voice,
+            recording_duration_seconds=recording_seconds,
             database_path=database_path,
         )
