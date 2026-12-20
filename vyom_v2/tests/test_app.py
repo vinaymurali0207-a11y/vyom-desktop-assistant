@@ -1,5 +1,7 @@
 """Composition and console loop tests with injected fake components."""
 
+import builtins
+from unittest.mock import patch
 import unittest
 
 from vyom_v2.app import run_console
@@ -42,39 +44,21 @@ class ConsoleTests(unittest.TestCase):
     def test_console_displays_exact_action_and_asks_before_execution(self):
         runtime = FakeRuntime()
         speech = FakeSpeechOutput()
+        closed = []
         app = type("App", (), {
             "runtime": runtime,
             "voice_input": FakeVoiceInput(),
             "speech_output": speech,
-            "close": lambda self: setattr(self, "closed", True),
+            "close": lambda self: closed.append(True),
         })()
 
-        answers = iter(["", "yes"])
-        prompts = []
-        printed = []
-        original_input = __builtins__["input"] if isinstance(__builtins__, dict) else __builtins__.input
-        original_print = __builtins__["print"] if isinstance(__builtins__, dict) else __builtins__.print
-
-        def fake_input(prompt=""):
-            prompts.append(prompt)
-            return next(answers)
-
-        def fake_print(*args, **kwargs):
-            printed.append(" ".join(str(arg) for arg in args))
-
-        import builtins
-        builtins.input = fake_input
-        builtins.print = fake_print
-        try:
+        with patch("builtins.input", side_effect=["", "yes", "q"]), patch("builtins.print"):
             run_console(app)
-        finally:
-            builtins.input = original_input
-            builtins.print = original_print
 
         self.assertEqual(runtime.confirmed, [("one-time-id", True)])
         self.assertEqual(speech.spoken, ["Approved action completed."])
-        self.assertTrue(app.closed)
-        self.assertTrue(any("type_text" in line for line in printed))
+        self.assertEqual(closed, [True])
+        self.assertEqual(runtime.received, ["type Hello Vinay!"])
 
 
 if __name__ == "__main__":

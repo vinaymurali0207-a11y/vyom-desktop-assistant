@@ -8,3 +8,7 @@ sounddevice>=0.5,<1
 soundfile>=0.13,<1
 edge-tts>=7.4,<8
 playsound3>=3,<4
+
+# Vyom V2 desktop automation dependencies
+pyautogui>=0.9.54,<1
+pyperclip>=1.9,<2

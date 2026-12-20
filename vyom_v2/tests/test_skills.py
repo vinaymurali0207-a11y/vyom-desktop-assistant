@@ -3,6 +3,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from vyom_v2.core import ActionRequest
 from vyom_v2.skills.apps import AppLauncher
@@ -70,7 +71,7 @@ class SkillTests(unittest.TestCase):
 
         # Patch executable resolution so this test is independent of installed apps.
         launcher._candidates = lambda app: ["notepad.exe"]
-        with unittest.mock.patch("vyom_v2.skills.apps.shutil.which", return_value="notepad.exe"):
+        with patch("vyom_v2.skills.apps.shutil.which", return_value="notepad.exe"):
             result = launcher.open("notepad")
         self.assertTrue(result.success)
         self.assertEqual(launched, ["notepad.exe"])

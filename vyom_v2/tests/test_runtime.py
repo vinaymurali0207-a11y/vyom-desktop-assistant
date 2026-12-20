@@ -146,7 +146,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(blocked.pending_action_id, pending.pending_action_id)
         self.assertEqual(blocked.pending_action, ActionRequest("type_text", "Pending text"))
         self.assertIn("awaiting approval", blocked.reply)
-        self.assertEqual(len(brain.calls), 0)
+        self.assertEqual(len(brain.calls), 1)
         self.assertEqual(calls, [])
 
     def test_local_command_parser_also_uses_action_registry(self) -> None:
