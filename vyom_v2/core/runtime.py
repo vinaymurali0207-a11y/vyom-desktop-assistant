@@ -17,6 +17,7 @@ class AssistantResponse:
     reply: str
     action_result: ActionResult | None = None
     pending_action_id: str | None = None
+    pending_action: ActionRequest | None = None
 
     @property
     def requires_confirmation(self) -> bool:
@@ -32,12 +33,7 @@ class _PendingAction:
 
 
 class AssistantRuntime:
-    """Single-session runtime with one-time, action-bound confirmation.
-
-    The runtime does not create a user interface. The host application must
-    show the pending action and call confirm_pending_action only in response
-    to an explicit user approval or cancellation.
-    """
+    """Single-session runtime with one-time, action-bound confirmation."""
 
     def __init__(
         self,
@@ -68,8 +64,6 @@ class AssistantRuntime:
         self._lock = RLock()
 
     def process_text(self, user_text: str) -> AssistantResponse:
-        """Process one input, returning a pending approval instead of bypassing it."""
-
         if not isinstance(user_text, str) or not user_text.strip():
             return AssistantResponse(
                 reply="I didn't receive any text.",
@@ -86,6 +80,7 @@ class AssistantRuntime:
                         requires_confirmation=True,
                     ),
                     pending_action_id=self._pending.identifier,
+                    pending_action=self._pending.request,
                 )
 
             previous_messages = self._memory.recent_messages(
@@ -147,9 +142,12 @@ class AssistantRuntime:
                     reply=pending_reply,
                     action_result=result,
                     pending_action_id=pending_id,
+                    pending_action=plan.action,
                 )
 
             reply = plan.reply if result.success else result.message
+            if result.success and isinstance(result.data.get("response_text"), str):
+                reply = result.data["response_text"]
             self._memory.add_message(self._session_id, "assistant", reply)
             return AssistantResponse(reply=reply, action_result=result)
 
@@ -159,8 +157,6 @@ class AssistantRuntime:
         *,
         approved: bool,
     ) -> AssistantResponse:
-        """Approve or cancel exactly the action previously shown to the user."""
-
         if not isinstance(pending_action_id, str) or not pending_action_id.strip():
             return AssistantResponse(
                 reply="The approval request is invalid.",
@@ -180,8 +176,6 @@ class AssistantRuntime:
                     action_result=ActionResult.fail("No matching pending action."),
                 )
 
-            # Consume the request before doing anything else: approval cannot
-            # be replayed, even if the desktop handler raises an exception.
             self._pending = None
 
             if monotonic() > pending.expires_at:
@@ -203,6 +197,8 @@ class AssistantRuntime:
 
             result = self._registry.execute(pending.request, approved=True)
             reply = pending.acknowledgement if result.success else result.message
+            if result.success and isinstance(result.data.get("response_text"), str):
+                reply = result.data["response_text"]
             self._memory.add_message(self._session_id, "assistant", reply)
             return AssistantResponse(reply=reply, action_result=result)
 

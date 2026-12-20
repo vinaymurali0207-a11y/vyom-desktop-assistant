@@ -1,32 +1,22 @@
-# Vyom V2 — Core and Audio Foundation
+# Vyom V2 — Voice and Desktop Foundation
 
-Vyom V2 is being built as a modular Windows desktop assistant. This directory
-is the new foundation; the existing root-level V1 files are intentionally left
-unchanged while V2 is developed and tested in parallel.
+Vyom V2 is a modular Windows desktop assistant. The existing root-level V1 files
+remain unchanged while V2 is developed and verified in parallel.
 
 ## Implemented
 
-- **Action registry:** only explicitly registered actions can run.
-- **Confirmation gates:** actions marked as requiring approval are blocked
-  unless the caller explicitly passes `approved=True` for that execution.
-- **Command parsing:** local parsers return structured plans; they do not execute
-  desktop operations or bypass the action registry.
-- **Persistent conversation memory:** SQLite storage with per-session history
-  limits and session isolation.
-- **Provider-independent brain:** strict JSON planning checks every proposed
-  action against the registry. The brain cannot execute actions.
-- **Gemini adapter:** uses Google's Interactions API through the `google-genai`
-  SDK and exposes only the provider-neutral `generate(prompt)` interface.
-- **Audio adapters:** microphone recording creates short 16 kHz mono PCM WAV
-  clips; Sarvam Saaras v4 performs speech recognition; Edge TTS generates and
-  plays speech through a replaceable output interface.
-- **Temporary audio cleanup:** captured WAV and generated MP3 files are removed
-  after use, including when transcription or playback fails.
-- **Assistant runtime:** joins memory, local parsing, AI planning, and action
-  execution. Approval-required actions are bound to a one-time pending action.
-- **Environment-backed settings:** API keys, model, STT language, TTS voice, and
-  database location are configurable without hard-coded machine paths.
-- **Windows CI:** core and adapter tests run on a Windows runner with Python 3.13.
+- Explicit action allowlist and per-action approval gates.
+- Provider-independent Gemini planning with strict JSON validation.
+- Persistent SQLite conversation memory with bounded per-session history.
+- Push-to-talk audio capture (5 seconds, 16 kHz mono PCM WAV).
+- Sarvam Saaras v4 speech recognition and configurable language.
+- Edge TTS speech output using temporary MP3 files.
+- Allowlisted desktop skills for apps, websites, web search, typing, clipboard,
+  screenshots, and common window shortcuts.
+- Deterministic local command parsing that preserves case-sensitive text.
+- Console approval before actions that type, paste, search externally, capture
+  screenshots, read the clipboard, or close a window.
+- Windows CI tests using fake API clients and fake desktop devices.
 
 ## Setup
 
@@ -37,33 +27,36 @@ python -m pip install -r requirements-v2.txt
 Copy-Item .env.example .env
 ```
 
-Edit `.env` and add your own Gemini and Sarvam API keys. Keep that file
-private; `.env` is ignored by Git.
+Edit `.env` and add your own Gemini and Sarvam API keys. Never commit the
+real `.env` file.
 
-The default speech language is `en-IN`. Change `VYOM_STT_LANGUAGE` to
-`te-IN` for Telugu or `unknown` for automatic detection. The default
-conversation database is stored in the Windows user application-data folder,
-not inside the Git repository.
+For English use `VYOM_STT_LANGUAGE=en-IN`; for Telugu use `te-IN`; use
+`unknown` for automatic language detection. Change `VYOM_TTS_VOICE` to
+select another Edge neural voice.
 
-## Run the tests
+## Start Vyom V2
+
+```powershell
+python -m vyom_v2
+```
+
+Press Enter to record a 5-second command. Say an exact exit phrase such as
+"stop Vyom" to quit. Actions that need approval are shown in the console and
+must be approved with `y`; anything else is cancelled.
+
+## Tests
 
 ```powershell
 python -m unittest discover -s vyom_v2/tests -v
 ```
 
-Tests use fake clients and devices; they do not call live APIs or access the
-physical microphone.
+The unit tests do not access live APIs, the physical microphone, or the real
+desktop. You must still test the real microphone, speakers, display scaling,
+active-window behavior, and installed app paths on your Windows machine.
 
-## Not integrated yet
+## Not complete yet
 
-The V2 audio adapters are not yet connected to a runnable desktop entry point.
-The next step is to wire the runtime, audio input, and speech output together,
-then port the existing browser, clipboard, typing, screenshot, and window
-skills behind the action registry. Vision and bounded autonomy come later.
-
-## Safety rule
-
-The language model must never receive unrestricted shell, Python, PowerShell,
-or arbitrary file-system execution. It should propose a structured action;
-the registry, validators, and explicit approval flow decide whether that
-action can run.
+Vision, screenshot interpretation, multi-step planning, cancellable tasks,
+persistent user preferences, and proactive behavior are not implemented.
+Do not give the model arbitrary shell, Python, PowerShell, or unrestricted
+file-system access.
